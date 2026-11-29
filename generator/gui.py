@@ -137,11 +137,20 @@ class Okno(QWidget):
         for w in (self.uzyj, self.k10):
             w.toggled.connect(self.odswiez)
         self.dpi.currentIndexChanged.connect(self.odswiez)
+        self.legenda = QCheckBox("Legenda na mapie, w niej skala; przy zestawach osobna kartka z legendą")
+        self.rog_legendy = QComboBox()
+        for key, label in zd.ROGI_LEGENDY.items():
+            self.rog_legendy.addItem(label, key)
+        self.rog_legendy.setEnabled(False)
+        self.legenda.toggled.connect(self.rog_legendy.setEnabled)
+        self.legenda.toggled.connect(self.odswiez)
         box_opcje = QGroupBox("Opcje")
         f = QFormLayout(box_opcje)
         f.addRow(self.uzyj)
         f.addRow(self.k10)
         f.addRow("Rozdzielczość:", self.dpi)
+        f.addRow(self.legenda)
+        f.addRow("Położenie legendy na arkuszu:", self.rog_legendy)
 
         self.podsumowanie = QLabel()
         self.podsumowanie.setWordWrap(True)
@@ -219,6 +228,7 @@ class Okno(QWidget):
             "zestawy": [self.zestawy.item(i).data(ROLE) for i in range(self.zestawy.count())],
             "warstwy": keys, "podklad_10k": self.k10.isChecked(), "dpi": self.dpi.currentData(),
             "uzyj_pobranych": self.uzyj.isChecked(),
+            "legenda": self.rog_legendy.currentData() if self.legenda.isChecked() else None,
         }
 
     def wypelnij(self, d):
@@ -245,6 +255,10 @@ class Okno(QWidget):
                 w.setChecked(bool(d[key]))
         if d.get("dpi"):
             self.dpi.setCurrentIndex(max(0, self.dpi.findData(int(d["dpi"]))))
+        if "legenda" in d:
+            self.legenda.setChecked(bool(d["legenda"]))
+            if d["legenda"]:
+                self.rog_legendy.setCurrentIndex(max(0, self.rog_legendy.findData(d["legenda"])))
         self.odswiez()
 
     def ustaw_warstwy(self, keys):

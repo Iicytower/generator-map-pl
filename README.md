@@ -18,7 +18,9 @@ Na mapach mogą się znaleźć:
 - parki narodowe, parki krajobrazowe, rezerwaty, Natura 2000 i obszary chronionego krajobrazu,
 - miejsca biwakowe, punkty widokowe, stacje kolejowe, sklepy,
 - drogi leśne i ścieżki,
-- siatka kilometrowa i cieniowanie rzeźby terenu.
+- panujący gatunek drzew w lasach państwowych (sosna, dąb, buk…), jako półprzezroczysty kolor,
+- siatka kilometrowa, siatka kartograficzna (południki i równoleżniki) i cieniowanie rzeźby terenu,
+- legenda nałożona na mapę, razem ze skalą.
 
 ## Wymagania
 
@@ -64,7 +66,7 @@ W oknie:
 
 1. **Obszar:** podaj nazwę i dwa przeciwległe rogi prostokąta. Rozwijana lista nazw pokazuje obszary wygenerowane wcześniej w folderze zapisu. Wybranie obszaru z listy wczytuje jego prostokąt i warstwy.
 2. **Pojedyncze arkusze i zestawy kartek:** zaznacz formaty arkuszy albo dodaj zestawy do sklejenia (skala i format kartek, potem **Dodaj**). Pod spodem od razu widać dobraną skalę albo liczbę kartek.
-3. **Warstwy i opcje:** zaznacz warstwy, wybierz rozdzielczość i podkład 1:10 000.
+3. **Warstwy i opcje:** zaznacz warstwy, wybierz rozdzielczość, podkład 1:10 000 i legendę (z rogiem arkusza, w którym ma się znaleźć).
 4. **Podsumowanie** pokazuje zasięg danych, liczbę plików PDF, szacowany czas eksportu oraz to, czy zostaną użyte wcześniej pobrane dane.
 5. Kliknij **Generuj mapy…**. Program zapyta, gdzie zapisać mapy, i zacznie pracę. Przebieg widać w panelu po prawej. Przycisk **Przerwij** zatrzymuje pracę.
 
@@ -90,6 +92,16 @@ Odpowiadaj na pytania i każdą odpowiedź zatwierdzaj klawiszem Enter.
 - **Warstwy:** lista z numerami. Wpisanie numeru włącza albo wyłącza warstwę.
 - **Podkład 1:10 000:** opcjonalny drugi komplet map z bardzo szczegółowym podkładem, takim jak przy dużym przybliżeniu. Program podaje, ile danych trzeba będzie pobrać.
 - **Rozdzielczość: 300 albo 600 dpi.** 600 dpi daje ostrzejszy podkład, ale pliki są 3–4 razy większe, a eksport trwa dłużej.
+- **Legenda:** czy ją dodać i w którym rogu arkusza (`lg` – lewy górny, `pg` – prawy górny, `ld` – lewy dolny, `pd` – prawy dolny).
+
+### Legenda
+
+Legenda jest nakładana na mapę na półprzezroczystym tle, w wybranym rogu. Pokazuje tylko to, co rzeczywiście widać na danym arkuszu, a pod nią jest skala liczbowa i liniowa. Zestawy kartek do sklejenia dostają zamiast tego osobną kartkę z legendą całego zestawu (plik `…_legenda.pdf`), a na kartkach mapy zostaje sama skala.
+
+### Siatki
+
+- **Siatka kilometrowa** – linie układu PL-1992 co 0,5–50 km, opisane w kilometrach (szare).
+- **Siatka kartograficzna** – południki i równoleżniki co pełne minuty, opisane w stopniach i minutach (niebieskie). Odstęp linii zależy od skali. Obie siatki można włączyć jednocześnie.
 
 ## Wersja bez pytań
 
@@ -105,7 +117,7 @@ Z argumentami (na Windowsie `mapa.bat` zamiast `./mapa.sh`):
 
 ```
 ./mapa.sh --wyniki ~/Mapy --nazwa "Puszcza Kozienicka" --rog1 "51.70, 21.20" --rog2 "51.50, 21.60" \
-  --arkusz A1 --zestaw 1:25000 A3 --warstwy parki_narodowe,rezerwaty,szlaki,wody --dpi 300
+  --arkusz A1 --zestaw 1:25000 A3 --warstwy parki_narodowe,rezerwaty,szlaki,wody,drzewostany --legenda pg
 ```
 
 | Argument | Znaczenie |
@@ -120,6 +132,7 @@ Z argumentami (na Windowsie `mapa.bat` zamiast `./mapa.sh`):
 | `--lista-warstw` | wypisuje klucze warstw i kończy pracę |
 | `--podklad-10k` | dodatkowy wariant wydruków z podkładem 1:10 000 |
 | `--dpi 300` albo `--dpi 600` | rozdzielczość wydruków, domyślnie 300 |
+| `--legenda [RÓG]` | legenda ze skalą na mapie, w rogu `lg`, `pg`, `ld` albo `pd` (domyślnie `lg`); przy zestawach osobna kartka z legendą |
 | `--pobierz-od-nowa` | pobiera dane od nowa, nawet jeśli są już pobrane |
 
 Przykładowy plik zadania:
@@ -132,12 +145,15 @@ Przykładowy plik zadania:
  "rog2": [51.50, 21.60],
  "arkusze": ["A1"],
  "zestawy": [{"skala": "1:25000", "format": "A3"}],
- "warstwy": ["parki_narodowe", "rezerwaty", "szlaki", "wody"],
+ "warstwy": ["parki_narodowe", "rezerwaty", "szlaki", "wody", "drzewostany", "siatka_geo"],
  "podklad_10k": false,
  "dpi": 300,
- "uzyj_pobranych": true
+ "uzyj_pobranych": true,
+ "legenda": "pg"
 }
 ```
+
+`"legenda": null` albo brak tego pola oznacza mapy bez legendy.
 
 ## Gdzie są gotowe mapy
 
@@ -168,7 +184,7 @@ Drukuj w **rzeczywistym rozmiarze (100%)** i wyłącz opcję „dopasuj do stron
 
 - Mapa topograficzna, cieniowanie terenu: © GUGiK (geoportal.gov.pl)
 - Formy ochrony przyrody: © Generalna Dyrekcja Ochrony Środowiska
-- Szlaki, „Zanocuj w lesie”, baza noclegowa: © Bank Danych o Lasach (Lasy Państwowe)
+- Szlaki, „Zanocuj w lesie”, baza noclegowa, gatunki drzew: © Bank Danych o Lasach (Lasy Państwowe). Gatunki drzew są dostępne tylko dla lasów zarządzanych przez Lasy Państwowe; lasy prywatne, gminne i w parkach narodowych zostają bez koloru.
 - Szlaki, wody, źródła, drogi, punkty: © współtwórcy OpenStreetMap (licencja ODbL)
 
 Informacja o źródłach jest wydrukowana na każdej mapie.

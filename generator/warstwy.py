@@ -27,7 +27,9 @@ OPCJE = [
     Opcja("wody", "Wody", "Cieki, rowy, jeziora i stawy (OSM)", True),
     Opcja("zrodla", "Wody", "Źródła i punkty z wodą pitną (OSM)", True),
     Opcja("drogi_lesne", "Drogi", "Drogi leśne i ścieżki (OSM, widoczne od 1:55 000)", True),
+    Opcja("drzewostany", "Lasy", "Gatunki drzew – panujący gatunek w lasach państwowych (Lasy Państwowe)", False),
     Opcja("siatka", "Dodatki", "Siatka kilometrowa PL-1992 z opisami (na wydrukach)", False),
+    Opcja("siatka_geo", "Dodatki", "Siatka kartograficzna: południki i równoleżniki z opisami (na wydrukach)", False),
     Opcja("cieniowanie", "Dodatki", "Cieniowanie rzeźby terenu (GUGiK NMT, online)", False),
 ]
 

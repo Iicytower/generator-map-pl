@@ -3,13 +3,13 @@ import os
 
 from osgeo import ogr
 from qgis.core import (
-    QgsProject, QgsVectorLayer, QgsRasterLayer, QgsCoordinateReferenceSystem,
+    Qgis, QgsProject, QgsVectorLayer, QgsRasterLayer, QgsCoordinateReferenceSystem,
     QgsRuleBasedRenderer, QgsCategorizedSymbolRenderer, QgsRendererCategory,
     QgsSingleSymbolRenderer, QgsLineSymbol, QgsFillSymbol, QgsMarkerSymbol,
     QgsSimpleLineSymbolLayer, QgsSimpleFillSymbolLayer, QgsLinePatternFillSymbolLayer,
     QgsSimpleMarkerSymbolLayer, QgsProperty, QgsSymbolLayer,
     QgsPalLayerSettings, QgsTextFormat, QgsTextBufferSettings, QgsVectorLayerSimpleLabeling,
-    QgsReferencedRectangle, QgsRectangle, QgsUnitTypes, QgsDataSourceUri,
+    QgsReferencedRectangle, QgsRectangle, QgsUnitTypes, QgsDataSourceUri, QgsMergedFeatureRenderer,
 )
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QColor, QFont, QPainter
@@ -88,6 +88,10 @@ def text_format(size, color="#202020", bold=False, italic=False, buffer=1.0):
     return fmt
 
 
+# w QGIS 3.44 QgsPalLayerSettings.OverPoint wskazuje na Qgis.LabelPredefinedPointPosition, nie na rodzaj rozmieszczenia
+OVER_POINT = Qgis.LabelPlacement.OverPoint
+
+
 def labels(lyr, expr, fmt, placement=QgsPalLayerSettings.Line, max_scale=None):
     s = QgsPalLayerSettings()
     s.fieldName = expr
@@ -144,10 +148,10 @@ def style_ochrona(lyr, key):
 
     if key in ("parki_narodowe", "parki_krajobrazowe"):
         labels(lyr, "CASE WHEN \"typ\" = 'obszar' THEN regexp_replace(\"nazwa\", ' im(\\\\.|ienia) .*$', '') END",
-               text_format(9, "#1b5e20", italic=True, bold=True), QgsPalLayerSettings.OverPoint)
+               text_format(9, "#1b5e20", italic=True, bold=True), OVER_POINT)
     elif key == "rezerwaty":
         labels(lyr, "CASE WHEN \"typ\" = 'obszar' THEN 'rez. ' || \"nazwa\" END",
-               text_format(6.5, "#8e1b1b", italic=True), QgsPalLayerSettings.OverPoint, DETAIL_SCALE)
+               text_format(6.5, "#8e1b1b", italic=True), OVER_POINT, DETAIL_SCALE)
 
 
 def style_zanocuj(lyr):
@@ -161,7 +165,7 @@ def style_zanocuj(lyr):
     expr = ("'Zanocuj w lesie' || '\\n' || 'Nadl. ' || "
             "title(regexp_substr(\"link\", 'https://([a-z]+)\\\\.')) || ' · ' || "
             "format_number(\"pow_ha\", 0) || ' ha'")
-    labels(lyr, expr, text_format(8.5, "#a04000", bold=True), QgsPalLayerSettings.OverPoint)
+    labels(lyr, expr, text_format(8.5, "#a04000", bold=True), OVER_POINT)
 
 
 def style_szlaki_osm(lyr):
@@ -297,6 +301,25 @@ def style_sklepy(lyr):
                                                    outline_color="255,255,255,255", outline_width=0.3)))
 
 
+GATUNKI = [
+    ("SO", "Sosna", "#e6b800"), ("ŚW", "Świerk", "#1b5e20"), ("JD", "Jodła", "#00897b"),
+    ("MD", "Modrzew", "#9e9d24"), ("DB", "Dąb", "#8d5524"), ("BK", "Buk", "#ef6c00"),
+    ("BRZ", "Brzoza", "#ec407a"), ("OL", "Olsza", "#1565c0"), ("GB", "Grab", "#7b1fa2"),
+    ("JS", "Jesion", "#00acc1"), ("KL", "Klon i jawor", "#c62828"), ("inne", "Inne gatunki", "#757575"),
+]
+
+
+def style_drzewostany(lyr):
+    def fill(color):
+        c = QColor(color)
+        c.setAlpha(95)
+        return symbol(QgsFillSymbol, QgsSimpleFillSymbolLayer(c, Qt.SolidPattern, QColor(0, 0, 0, 0), Qt.NoPen, 0))
+
+    categorized(lyr, "gatunek", [(kod, nazwa, fill(kolor)) for kod, nazwa, kolor in GATUNKI])
+    # sąsiednie wydzielenia tego samego gatunku łączone w jedną plamę – bez jaśniejszych szwów na granicach
+    lyr.setRenderer(QgsMergedFeatureRenderer(lyr.renderer().clone()))
+
+
 # kolejność od góry; (warstwa GPKG, tytuł w projekcie, styl, grupa)
 LAYERS = [
     ("poi_stacje", "Stacje i przystanki kolejowe (OSM)", style_stacje, "Turystyka"),
@@ -318,6 +341,7 @@ LAYERS = [
     ("ochrona_natura2000", "Natura 2000 (GDOŚ)", lambda l: style_ochrona(l, "natura2000"), "Ochrona przyrody"),
     ("ochrona_ochk", "Obszary chronionego krajobrazu (GDOŚ)", lambda l: style_ochrona(l, "ochk"), "Ochrona przyrody"),
     ("drogi_lesne_osm", "Drogi leśne i ścieżki (OSM)", style_drogi, "Drogi i ścieżki"),
+    ("drzewostany", "Gatunek panujący w lasach państwowych (BDL)", style_drzewostany, "Lasy"),
 ]
 
 

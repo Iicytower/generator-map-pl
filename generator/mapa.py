@@ -64,6 +64,12 @@ def parse_name(text):
     return text
 
 
+def parse_rog(text):
+    if text.strip().lower() not in zd.ROGI_LEGENDY:
+        raise ValueError(f"wpisz jedno z: {', '.join(zd.ROGI_LEGENDY)}")
+    return text.strip().lower()
+
+
 def parse_dpi(text):
     if text.strip() not in ("300", "600"):
         raise ValueError("Wpisz 300 albo 600.")
@@ -183,8 +189,11 @@ def interaktywnie():
         print(f"  Podkład 1:10 000 (wygląd jak przy dużym przybliżeniu): {zd.opis_10k(plan)}")
         z.podklad_10k = ask_yn("  Pobrać go i zrobić drugi wariant wydruków?", False)
 
+    if ask_yn("  Dodać legendę? (na arkuszu, razem ze skalą; przy zestawach osobna kartka)", False):
+        print("  " + ", ".join(f"{k} – {v}" for k, v in zd.ROGI_LEGENDY.items()))
+        z.legenda = ask_parsed("  Położenie legendy na arkuszu [lg]: ", parse_rog, "lg")
     est = plan.czas_eksportu(z.podklad_10k)
-    print(f"  Wydruki: {plan.liczba_pdf(z.podklad_10k)} plików PDF")
+    print(f"  Wydruki: {plan.liczba_pdf(z.podklad_10k, z.legenda)} plików PDF")
     print(f"  Rozdzielczość: 300 dpi – eksport ok. {est[300]} min; 600 dpi – ostrzejszy podkład, "
           f"pliki ok. {zd.SIZE_600}× większe, eksport ok. {est[600]} min.\n"
           "  Przy 600 dpi wariant wg skali dostaje dokładniejszą mapę GUGiK (inny wygląd niż przy 300 dpi).")
@@ -217,6 +226,10 @@ def argumenty():
     p.add_argument("--podklad-10k", action="store_true", default=None,
                    help="dodatkowy wariant wydruków z podkładem 1:10 000")
     p.add_argument("--dpi", type=int, choices=(300, 600), help="rozdzielczość wydruków (domyślnie 300)")
+    p.add_argument("--legenda", nargs="?", const="lg", choices=tuple(zd.ROGI_LEGENDY),
+                   help="legenda ze skalą na arkuszu, w podanym rogu: " +
+                        ", ".join(f"{k} – {v}" for k, v in zd.ROGI_LEGENDY.items()) +
+                        " (domyślnie lg); przy zestawach osobna kartka z legendą")
     p.add_argument("--pobierz-od-nowa", action="store_true", help="nie używaj wcześniej pobranych danych")
     p.add_argument("--lista-warstw", action="store_true", help="wypisz dostępne warstwy i zakończ")
     return p.parse_args()
@@ -228,7 +241,8 @@ def bez_pytan(args):
         with open(args.zadanie, encoding="utf-8") as f:
             d = json.load(f)
     for key, val in (("folder", args.wyniki), ("nazwa", args.nazwa), ("rog1", args.rog1), ("rog2", args.rog2),
-                     ("arkusze", args.arkusz), ("dpi", args.dpi), ("podklad_10k", args.podklad_10k)):
+                     ("arkusze", args.arkusz), ("dpi", args.dpi), ("podklad_10k", args.podklad_10k),
+                     ("legenda", args.legenda)):
         if val is not None:
             d[key] = val
     if args.zestaw:

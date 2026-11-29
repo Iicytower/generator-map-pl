@@ -7,8 +7,11 @@ from qgis.core import (
     QgsPrintLayout, QgsLayoutItemPage, QgsLayoutItemMap, QgsLayoutItemLabel, QgsLayoutItemScaleBar,
     QgsLayoutItemShape, QgsLayoutItemPolyline, QgsLayoutItemMapGrid, QgsLayoutPoint, QgsLayoutSize,
     QgsLayoutExporter, QgsLayoutMeasurement, QgsBasicNumericFormat, QgsScaleBarSettings, QgsUnitTypes,
-    QgsRectangle, QgsTextFormat, QgsFillSymbol, QgsLineSymbol,
+    QgsRectangle, QgsTextFormat, QgsFillSymbol, QgsLineSymbol, QgsLayoutItemLegend, QgsLegendStyle,
+    QgsLegendRenderer, QgsMapSettings, QgsMapHitTest, QgsMapLayerType, QgsMapLayerLegendUtils,
+    QgsLayerTreeModelLegendNode, QgsCoordinateReferenceSystem,
 )
+from qgis.PyQt.QtCore import QSize
 from qgis.PyQt.QtCore import Qt, QPointF
 from qgis.PyQt.QtGui import QColor, QFont, QPolygonF
 
@@ -69,14 +72,15 @@ def add_label(layout, text, x, y, w, h, fmt, valign=Qt.AlignTop):
     return item
 
 
-def add_box(layout, x, y, w, h):
+def add_box(layout, x, y, w, h, alpha=215):
     shape = QgsLayoutItemShape(layout)
     shape.setShapeType(QgsLayoutItemShape.Rectangle)
-    shape.setSymbol(QgsFillSymbol.createSimple({"color": "255,255,255,215", "outline_style": "no"}))
+    shape.setSymbol(QgsFillSymbol.createSimple({"color": f"255,255,255,{alpha}", "outline_style": "no"}))
     shape.setCornerRadius(QgsLayoutMeasurement(1.5))
     shape.attemptMove(QgsLayoutPoint(x, y))
     shape.attemptResize(QgsLayoutSize(w, h))
     layout.addLayoutItem(shape)
+    return shape
 
 
 def add_tick(layout, x1, y1, x2, y2):
@@ -103,15 +107,48 @@ def add_grid(mp, scale):
     mp.grids().addGrid(grid)
 
 
+def add_graticule(mp, scale):
+    """Siatka kartograficzna: południki i równoleżniki co pełne minuty, opisy w stopniach i minutach."""
+    minutes = next((m for m in (1, 2, 5, 10, 15, 30) if m * 1852 * 1000 / scale >= 35), 60)
+    grid = QgsLayoutItemMapGrid("Siatka kartograficzna", mp)
+    grid.setCrs(QgsCoordinateReferenceSystem("EPSG:4326"))
+    grid.setIntervalX(minutes / 60)
+    grid.setIntervalY(minutes / 60)
+    grid.setStyle(QgsLayoutItemMapGrid.Solid)
+    grid.setLineSymbol(QgsLineSymbol.createSimple({"line_color": "30,60,150,150", "line_width": "0.15"}))
+    grid.setAnnotationEnabled(True)
+    grid.setAnnotationFormat(QgsLayoutItemMapGrid.DegreeMinute)
+    grid.setAnnotationPrecision(0)
+    grid.setAnnotationTextFormat(text_format(6, color="#1e3c96"))
+    for side in (QgsLayoutItemMapGrid.Left, QgsLayoutItemMapGrid.Right, QgsLayoutItemMapGrid.Top,
+                 QgsLayoutItemMapGrid.Bottom):
+        grid.setAnnotationPosition(QgsLayoutItemMapGrid.InsideMapFrame, side)
+        grid.setAnnotationDirection(QgsLayoutItemMapGrid.Horizontal, side)
+        # opisy siatki kilometrowej są przy wszystkich liniach; południki opisane tylko u góry i u dołu,
+        # równoleżniki po bokach, żeby oba rodzaje opisów się nie mieszały
+        grid.setAnnotationDisplay(QgsLayoutItemMapGrid.LongitudeOnly
+                                  if side in (QgsLayoutItemMapGrid.Top, QgsLayoutItemMapGrid.Bottom)
+                                  else QgsLayoutItemMapGrid.LatitudeOnly, side)
+    mp.grids().addGrid(grid)
+
+
+def scale_size(scale, map_w):
+    km_seg = scalebar_segment(scale, min(90, 0.35 * map_w))
+    return km_seg, 5 * km_seg * 1e6 / scale + 20, 20
+
+
 def add_scale(layout, mp, scale, map_w, corner, pad_x=3, pad_y=3):
     """Skala liczbowa i liniowa na białym półprzezroczystym tle w rogu mapy."""
-    km_seg = scalebar_segment(scale, min(90, 0.35 * map_w))
-    seg_mm = km_seg * 1e6 / scale
-    box_w, box_h = 5 * seg_mm + 20, 20
+    _, box_w, box_h = scale_size(scale, map_w)
     cx, cy, hside, vside = corner
     bx = cx + pad_x if hside == "left" else cx - pad_x - box_w
     by = cy + pad_y if vside == "top" else cy - pad_y - box_h
     add_box(layout, bx, by, box_w, box_h)
+    add_scale_items(layout, mp, scale, map_w, bx, by)
+
+
+def add_scale_items(layout, mp, scale, map_w, bx, by):
+    km_seg, _, _ = scale_size(scale, map_w)
 
     num_fmt = QgsBasicNumericFormat()
     num_fmt.setShowThousandsSeparator(True)
@@ -143,7 +180,85 @@ def add_scale(layout, mp, scale, map_w, corner, pad_x=3, pad_y=3):
         item.update()
 
 
-def build_layout(proj, sheet, name, area_name, basemap, attribution, grid):
+LEGEND_STYLES = [(QgsLegendStyle.Title, 9, True), (QgsLegendStyle.Subgroup, 6.5, True),
+                 (QgsLegendStyle.SymbolLabel, 6.5, False)]
+
+
+def legend_item(layout, proj, layers, extent, scale):
+    """Legenda warstw wektorowych ograniczona do symboli, które faktycznie występują w zasięgu i skali arkusza."""
+    ms = QgsMapSettings()
+    ms.setDestinationCrs(proj.crs())
+    ms.setLayers(layers)
+    ms.setExtent(QgsRectangle(*extent))
+    # 1 px = 1 mm papieru: zasięg w tej rozdzielczości daje skalę arkusza (ważne dla warstw zależnych od skali)
+    ms.setOutputDpi(25.4)
+    ms.setOutputSize(QSize(round((extent[2] - extent[0]) * 1000 / scale), round((extent[3] - extent[1]) * 1000 / scale)))
+    hit = QgsMapHitTest(ms)
+    hit.run()
+
+    leg = QgsLayoutItemLegend(layout)
+    leg.setTitle("Legenda")
+    leg.setAutoUpdateModel(False)
+    model = leg.model()
+    root = model.rootGroup()
+    root.clear()
+    for lyr in layers:
+        if lyr.type() != QgsMapLayerType.VectorLayer:
+            continue
+        node = root.addLayer(lyr)
+        visible = [i for i, n in enumerate(model.layerOriginalLegendNodes(node))
+                   if hit.legendKeyVisible(n.data(QgsLayerTreeModelLegendNode.RuleKeyRole), lyr)]
+        if not visible:
+            root.removeChildNode(node)
+            continue
+        QgsMapLayerLegendUtils.setLegendNodeOrder(node, visible)
+        model.refreshLayerLegend(node)
+    for style, size, bold in LEGEND_STYLES:
+        st = leg.rstyle(style)
+        if hasattr(st, "setTextFormat"):
+            st.setTextFormat(text_format(size, bold))
+        else:
+            st.setFont(font(size, bold))
+    leg.rstyle(QgsLegendStyle.Title).setMargin(QgsLegendStyle.Bottom, 2)
+    leg.rstyle(QgsLegendStyle.Subgroup).setMargin(QgsLegendStyle.Top, 2)
+    leg.setSymbolWidth(6)
+    leg.setSymbolHeight(3.5)
+    leg.setBoxSpace(0)
+    leg.setBackgroundEnabled(False)
+    leg.setFrameEnabled(False)
+    layout.addLayoutItem(leg)
+    return leg
+
+
+def legend_fit(leg, columns):
+    leg.setColumnCount(columns)
+    leg.setSplitLayer(columns > 1)
+    # adjustBoxSize() nic nie robi, dopóki legenda nie zostanie raz narysowana – rozmiar liczony wprost
+    size = QgsLegendRenderer(leg.model(), leg.legendSettings()).minimumSize()
+    leg.attemptResize(QgsLayoutSize(size.width(), size.height()))
+    return size.width(), size.height()
+
+
+def add_legend(layout, proj, mp, layers, sheet, map_w, map_h, corner, bottom_gap):
+    """Legenda ze skalą pod spodem na wspólnym półprzezroczystym tle, w wybranym rogu mapy."""
+    box = add_box(layout, 0, 0, 1, 1, alpha=180)  # tło dodane przed legendą i skalą leży pod nimi
+    leg = legend_item(layout, proj, layers, sheet.extent, sheet.scale)
+    lw, lh = legend_fit(leg, 1)
+    if lh > 0.6 * map_h:
+        lw, lh = legend_fit(leg, 2)
+    _, sw, sh = scale_size(sheet.scale, map_w)
+    pad = 2.5
+    box_w, box_h = max(lw + 2 * pad, sw), lh + sh + 2 * pad
+    cx, cy, hside, vside = corner
+    bx = cx + 3 if hside == "left" else cx - 3 - box_w
+    by = cy + 3 if vside == "top" else cy - bottom_gap - box_h
+    box.attemptMove(QgsLayoutPoint(bx, by))
+    box.attemptResize(QgsLayoutSize(box_w, box_h))
+    leg.attemptMove(QgsLayoutPoint(bx + pad, by + pad))
+    add_scale_items(layout, mp, sheet.scale, map_w, bx, by + pad + lh)
+
+
+def build_layout(proj, sheet, name, area_name, basemap, attribution, grid, grid_geo, legenda):
     W, H = sheet.size
     m = sheet.margin
     layout = QgsPrintLayout(proj)
@@ -154,7 +269,8 @@ def build_layout(proj, sheet, name, area_name, basemap, attribution, grid):
 
     mw, mh = W - 2 * m, H - 2 * m
     mp = QgsLayoutItemMap(layout)
-    mp.setLayers(map_layers(proj, basemap))
+    layers = map_layers(proj, basemap)
+    mp.setLayers(layers)
     mp.setKeepLayerSet(True)
     mp.attemptMove(QgsLayoutPoint(m, m))
     mp.attemptResize(QgsLayoutSize(mw, mh))
@@ -166,10 +282,18 @@ def build_layout(proj, sheet, name, area_name, basemap, attribution, grid):
     layout.addLayoutItem(mp)
     if grid:
         add_grid(mp, sheet.scale)
+    if grid_geo:
+        add_graticule(mp, sheet.scale)
 
     small = sheet.paper == "A4" or (sheet.paper == "A3" and sheet.orientation == "portrait")
     if sheet.kind == "single":
-        add_scale(layout, mp, sheet.scale, mw, (W - m, H - m, "right", "bottom"))
+        if legenda:
+            corner = (m if legenda[0] == "l" else W - m, m if legenda[1] == "g" else H - m,
+                      "left" if legenda[0] == "l" else "right", "top" if legenda[1] == "g" else "bottom")
+            # w dolnych rogach nad paskiem z opisem źródeł
+            add_legend(layout, proj, mp, layers, sheet, mw, mh, corner, bottom_gap=7)
+        else:
+            add_scale(layout, mp, sheet.scale, mw, (W - m, H - m, "right", "bottom"))
         att_w = min(mw - 8, 230)
         add_box(layout, m + 2, H - m - 6, att_w, 4)
         add_label(layout, attribution, m + 3, H - m - 5.8, att_w - 2, 3.6, text_format(5.5, color="#404040"))
@@ -202,6 +326,49 @@ def build_layout(proj, sheet, name, area_name, basemap, attribution, grid):
     return layout
 
 
+def liczba(n, jeden, kilka, wiele):
+    if n == 1:
+        return f"1 {jeden}"
+    return f"{n} {kilka if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else wiele}"
+
+
+def build_legend_sheet(proj, ts, name, area_name, attribution):
+    """Osobna kartka z legendą zestawu: symbole występujące na wszystkich kartkach, skala i źródła danych."""
+    first = ts.sheets[0]
+    W, H = first.size
+    m = first.margin
+    layout = QgsPrintLayout(proj)
+    layout.initializeDefaults()
+    layout.setName(name)
+    layout.pageCollection().page(0).setPageSize(
+        ts.paper, QgsLayoutItemPage.Landscape if ts.orientation == "landscape" else QgsLayoutItemPage.Portrait)
+    n = ts.rows * ts.cols
+    add_label(layout, f"{area_name} · {fmt_scale(ts.scale)} · zestaw {first.set_nr}: "
+                      f"{liczba(n, 'kartka', 'kartki', 'kartek')} ({liczba(ts.cols, 'kolumna', 'kolumny', 'kolumn')} × "
+                      f"{liczba(ts.rows, 'rząd', 'rzędy', 'rzędów')})", m, m, W - 2 * m, 8, text_format(12, bold=True))
+    mw = W - 2 * m
+    _, sw, sh = scale_size(ts.scale, mw)
+    avail_h = H - 2 * m - 12 - sh - 10
+    leg = legend_item(layout, proj, map_layers(proj, TOPO_NAME), ts.coverage, ts.scale)
+    for cols in range(1, 7):
+        lw, lh = legend_fit(leg, cols)
+        if lh <= avail_h and lw <= mw:
+            break
+    leg.attemptMove(QgsLayoutPoint(m, m + 12))
+    # skala liniowa potrzebuje mapy o skali zestawu; ramka mapy poza kartką nie trafia do PDF
+    mp = QgsLayoutItemMap(layout)
+    mp.setLayers([])
+    mp.attemptMove(QgsLayoutPoint(W + 10, 0))
+    mp.attemptResize(QgsLayoutSize(100, 100))
+    mp.setCrs(proj.crs())
+    mp.setExtent(QgsRectangle(*first.extent))
+    mp.setScale(ts.scale)
+    layout.addLayoutItem(mp)
+    add_scale_items(layout, mp, ts.scale, mw, m, H - m - sh - 6)
+    add_label(layout, attribution, m, H - m - 5, mw, 4, text_format(6, color="#505050"))
+    return layout
+
+
 def export(layout, pdf, png, dpi):
     os.makedirs(os.path.dirname(pdf), exist_ok=True)
     exporter = QgsLayoutExporter(layout)
@@ -226,8 +393,9 @@ VARIANTS = [
 ]
 
 
-def generuj(proj, plan, out_dir, slug, area_name, attribution, grid, with_10k, dpi):
-    """plan: lista (nazwa pliku bez rozszerzenia, Sheet). Zwraca listę zapisanych PDF."""
+def generuj(proj, plan, legend_sets, out_dir, slug, area_name, attribution, grid, grid_geo, with_10k, dpi, legenda):
+    """plan: lista (nazwa pliku bez rozszerzenia, Sheet); legend_sets: zestawy, które dostają kartkę z legendą.
+    Zwraca listę zapisanych PDF."""
     lm = proj.layoutManager()
     for old in list(lm.printLayouts()):
         lm.removeLayout(old)
@@ -237,10 +405,17 @@ def generuj(proj, plan, out_dir, slug, area_name, attribution, grid, with_10k, d
             continue
         for fname, sheet in plan:
             name = fname.replace("_", " ") + (" – podkład 1:10 000" if sfx else "")
-            layout = build_layout(proj, sheet, name, area_name, basemap, attribution, grid)
+            layout = build_layout(proj, sheet, name, area_name, basemap, attribution, grid, grid_geo, legenda)
             lm.addLayout(layout)
             jobs.append((layout, os.path.join(out_dir, "wydruki", folder, f"{fname}{sfx}.pdf"),
                          os.path.join(out_dir, "podglad", f"{fname}{sfx}.png"), sheet_dpi(sheet, basemap, dpi)))
+        for ts in legend_sets:
+            fname = (f"{slug}_zestaw{ts.sheets[0].set_nr}_{ts.rows * ts.cols}x{ts.paper}_1-{ts.scale}_legenda")
+            layout = build_legend_sheet(proj, ts, fname.replace("_", " ") + (" – podkład 1:10 000" if sfx else ""),
+                                        area_name, attribution)
+            lm.addLayout(layout)
+            jobs.append((layout, os.path.join(out_dir, "wydruki", folder, f"{fname}{sfx}.pdf"),
+                         os.path.join(out_dir, "podglad", f"{fname}{sfx}.png"), dpi))
     proj.write()
     done = []
     for i, (layout, pdf, png, d) in enumerate(jobs, 1):

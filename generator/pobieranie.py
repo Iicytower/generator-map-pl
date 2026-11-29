@@ -146,6 +146,38 @@ def pobierz_bdl(keys, ll, raw, gpkg):
         print(f"    {key}: {cnt}")
 
 
+# Wydzielenia są udostępniane osobno dla każdej regionalnej dyrekcji (RDLP)
+BDL_DRZEWOSTANY_WFS = "https://wfs.bdl.lasy.gov.pl/geoserver/BDL/ows"
+RDLP_WYDZIELENIA = [f"BDL:RDLP_{r}_wydzielenia" for r in (
+    "Białystok", "Gdańsk", "Katowice", "Kraków", "Krosno", "Lublin", "Łódź", "Olsztyn", "Piła", "Poznań", "Radom",
+    "Szczecin", "Szczecinek", "Toruń", "Warszawa", "Wrocław", "Zielona_Góra")]
+GATUNKI = ("SO", "ŚW", "JD", "MD", "DB", "BK", "BRZ", "OL", "GB", "JS", "KL")
+
+
+def pobierz_drzewostany(ll, box, raw, gpkg):
+    s, w, n, e = ll
+    q = {"SERVICE": "WFS", "VERSION": "2.0.0", "REQUEST": "GetFeature", "OUTPUTFORMAT": "application/json",
+         "BBOX": f"{s},{w},{n},{e},urn:ogc:def:crs:EPSG::4326"}
+    regiony = {f["properties"]["region_name"] for f in json.loads(http(
+        BDL_DRZEWOSTANY_WFS, {**q, "TYPENAMES": "BDL:RDLP", "PROPERTYNAME": "region_name"}))["features"]}
+    feats = []
+    for typename in RDLP_WYDZIELENIA:
+        if typename[9:-12].replace("_", " ").upper() in regiony:
+            feats += json.loads(http(BDL_DRZEWOSTANY_WFS, {
+                **q, "TYPENAMES": typename, "PROPERTYNAME": "geom,area_type,species_cd"}))["features"]
+    src = os.path.join(raw, "bdl_drzewostany.geojson")
+    write_geojson(src, feats, 2180)
+    # kod gatunku bez odmiany (DB.S, DB.C → DB; OL.S → OL), klon i jawor razem, rzadkie gatunki jako „inne”
+    rodzaj = "CASE WHEN instr(species_cd, '.') > 0 THEN substr(species_cd, 1, instr(species_cd, '.') - 1) " \
+             "ELSE species_cd END"
+    gatunki = ", ".join(f"'{g}'" for g in GATUNKI)
+    sql = (f"SELECT geometry, species_cd AS kod, CASE WHEN {rodzaj} = 'JW' THEN 'KL' "
+           f"WHEN {rodzaj} IN ({gatunki}) THEN {rodzaj} ELSE 'inne' END AS gatunek "
+           "FROM bdl_drzewostany WHERE area_type = 'D-STAN' AND species_cd IS NOT NULL")
+    n = to_gpkg(gpkg, src, "drzewostany", "EPSG:2180", box, "PROMOTE_TO_MULTI", sql=sql)
+    print(f"    drzewostany: {n} wydzieleń ({', '.join(r.title() for r in sorted(regiony)) or 'brak lasów LP'})")
+
+
 # --- OpenStreetMap -------------------------------------------------------------------------------
 
 POI_QUERIES = {

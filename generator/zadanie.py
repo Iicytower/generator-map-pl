@@ -15,11 +15,14 @@ DOMYSLNY_FOLDER = os.path.join(ROOT, "obszary")
 USTAWIENIA = os.path.join(ROOT, "ustawienia.json")
 
 BDL_KEYS = {"zanocuj", "szlaki", "sciezki_dydaktyczne", "baza_lp"}
-DATA_KEYS = set(GDOS_LAYERS) | OSM_KEYS | BDL_KEYS  # opcje wymagające pobrania danych
+DRZEWOSTANY_KEYS = {"drzewostany"}
+DATA_KEYS = set(GDOS_LAYERS) | OSM_KEYS | BDL_KEYS | DRZEWOSTANY_KEYS  # opcje wymagające pobrania danych
 KLUCZE_WARSTW = [o.key for o in OPCJE]
 DOMYSLNE_WARSTWY = {o.key for o in OPCJE if o.default}
 FORMATY_ARKUSZY = ("A3", "A2", "A1", "A0")
 FORMATY_ZESTAWOW = ("A4", "A3")
+# położenie legendy na pojedynczych arkuszach
+ROGI_LEGENDY = {"lg": "lewy górny róg", "pg": "prawy górny róg", "ld": "lewy dolny róg", "pd": "prawy dolny róg"}
 DUZO_KARTEK = 40
 # względny czas eksportu i rozmiar PDF przy 600 dpi (pomiar: arkusz A3)
 EXPORT_TIME = {300: 1, 600: 2.5}
@@ -83,6 +86,7 @@ class Zadanie:
     podklad_10k: bool = False
     dpi: int = 300
     uzyj_pobranych: bool = True
+    legenda: str = None       # None albo róg z ROGI_LEGENDY
 
     @property
     def slug(self):
@@ -96,7 +100,7 @@ class Zadanie:
         return {"folder": self.folder, "nazwa": self.nazwa, "rog1": list(self.p1), "rog2": list(self.p2),
                 "arkusze": self.arkusze, "zestawy": [{"skala": s, "format": p} for s, p in self.zestawy],
                 "warstwy": sorted(self.warstwy), "podklad_10k": self.podklad_10k, "dpi": self.dpi,
-                "uzyj_pobranych": self.uzyj_pobranych}
+                "uzyj_pobranych": self.uzyj_pobranych, "legenda": self.legenda}
 
 
 def _punkt(v):
@@ -154,8 +158,11 @@ def zadanie_ze_slownika(d):
     dpi = int(d.get("dpi") or 300)
     if dpi not in EXPORT_TIME:
         raise ValueError("rozdzielczość musi wynosić 300 albo 600 dpi")
+    legenda = d.get("legenda") or None
+    if legenda is not None and legenda not in ROGI_LEGENDY:
+        raise ValueError(f"nieznane położenie legendy: {legenda} (dozwolone: {', '.join(ROGI_LEGENDY)})")
     return Zadanie(folder, nazwa, p1, p2, arkusze, zestawy, warstwy, bool(d.get("podklad_10k", False)), dpi,
-                   bool(d.get("uzyj_pobranych", True)))
+                   bool(d.get("uzyj_pobranych", True)), legenda)
 
 
 # --- plan ----------------------------------------------------------------------------------------
@@ -185,8 +192,9 @@ class Plan:
     reuse_possible: bool      # zapisane dane obejmują zasięg i wszystkie warstwy
     have_10k: bool            # zapisany podkład 1:10 000 obejmuje zasięg
 
-    def liczba_pdf(self, with_10k):
-        return len(self.files) * (2 if with_10k else 1)
+    def liczba_pdf(self, with_10k, legenda=None):
+        # przy legendzie każdy zestaw dostaje dodatkową kartkę z legendą
+        return (len(self.files) + (len(self.sets) if legenda else 0)) * (2 if with_10k else 1)
 
     def czas_eksportu(self, with_10k):
         a3_equiv = sum(geo.PAPER[s.paper][0] * geo.PAPER[s.paper][1] / (420 * 297) for _, s in self.files)
@@ -255,7 +263,9 @@ def opis(z, plan):
         lines.append("Podkład 1:10 000: już pobrany" + ("" if z.podklad_10k else " (niewybrany)"))
     else:
         lines.append(f"Podkład 1:10 000: {'do pobrania' if z.podklad_10k else 'niewybrany'} – {opis_10k(plan)}")
-    lines.append(f"Wydruki: {plan.liczba_pdf(z.podklad_10k)} plików PDF, {z.dpi} dpi, "
+    if z.legenda:
+        lines.append(f"Legenda: {ROGI_LEGENDY[z.legenda]}" + (", przy zestawach osobna kartka" if plan.sets else ""))
+    lines.append(f"Wydruki: {plan.liczba_pdf(z.podklad_10k, z.legenda)} plików PDF, {z.dpi} dpi, "
                  f"eksport ok. {plan.czas_eksportu(z.podklad_10k)[z.dpi]} min")
     return lines
 
@@ -270,7 +280,7 @@ def attribution(keys, date):
     parts = ["Podkład © GUGiK"]
     if keys & set(GDOS_LAYERS):
         parts.append("formy ochrony przyrody: GDOŚ")
-    if keys & BDL_KEYS:
+    if keys & (BDL_KEYS | DRZEWOSTANY_KEYS):
         parts.append("Lasy Państwowe (Bank Danych o Lasach)")
     if keys & OSM_KEYS:
         parts.append("© współtwórcy OpenStreetMap (ODbL)")
@@ -326,6 +336,8 @@ def wykonaj(z, plan):
              lambda k: pobieranie.pobierz_gdos(sorted(k), data_box, raw, gpkg)),
             ("Lasy Państwowe (BDL)", need & BDL_KEYS, lambda k: pobieranie.pobierz_bdl(sorted(k), ll, raw, gpkg)),
             ("OpenStreetMap", need & OSM_KEYS, lambda k: pobieranie.pobierz_osm(k, ll, raw, gpkg)),
+            ("gatunki drzew (BDL)", need & DRZEWOSTANY_KEYS,
+             lambda k: pobieranie.pobierz_drzewostany(ll, data_box, raw, gpkg)),
         ]
         for label, keys, fn in steps:
             if not keys:
@@ -368,9 +380,9 @@ def wykonaj(z, plan):
     print(f"  Projekt: {qgz}")
     # wcześniejsze wydruki zostają; nadpisywane są tylko pliki o tej samej nazwie
     os.makedirs(os.path.join(out_dir, "podglad"), exist_ok=True)
-    done = wydruki.generuj(proj, plan.files, out_dir, slug, z.nazwa,
+    done = wydruki.generuj(proj, plan.files, plan.sets if z.legenda else [], out_dir, slug, z.nazwa,
                            attribution(set(downloaded) | ({"cieniowanie"} & z.warstwy), meta["date"] if reuse else date),
-                           "siatka" in z.warstwy, with_10k, z.dpi)
+                           "siatka" in z.warstwy, "siatka_geo" in z.warstwy, with_10k, z.dpi, z.legenda)
 
     header("Gotowe")
     print(f"  {len(done)} plików PDF w {os.path.join(out_dir, 'wydruki')}")
