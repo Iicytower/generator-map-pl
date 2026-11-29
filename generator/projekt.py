@@ -1,0 +1,376 @@
+"""Budowa projektu QGIS ze stylami z warstw zapisanych w GeoPackage."""
+import os
+
+from osgeo import ogr
+from qgis.core import (
+    QgsProject, QgsVectorLayer, QgsRasterLayer, QgsCoordinateReferenceSystem,
+    QgsRuleBasedRenderer, QgsCategorizedSymbolRenderer, QgsRendererCategory,
+    QgsSingleSymbolRenderer, QgsLineSymbol, QgsFillSymbol, QgsMarkerSymbol,
+    QgsSimpleLineSymbolLayer, QgsSimpleFillSymbolLayer, QgsLinePatternFillSymbolLayer,
+    QgsSimpleMarkerSymbolLayer, QgsProperty, QgsSymbolLayer,
+    QgsPalLayerSettings, QgsTextFormat, QgsTextBufferSettings, QgsVectorLayerSimpleLabeling,
+    QgsReferencedRectangle, QgsRectangle, QgsUnitTypes, QgsDataSourceUri,
+)
+from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtGui import QColor, QFont, QPainter
+
+TOPO_NAME = "Mapa topograficzna (GUGiK)"
+TOPO10K_NAME = "Mapa topograficzna 1:10 000 (GUGiK, kopia lokalna)"
+SHADE_NAME = "Cieniowanie terenu (GUGiK NMT)"
+OTM_NAME = "OpenTopoMap (alternatywny podkład)"
+BASEMAPS = (TOPO_NAME, TOPO10K_NAME, OTM_NAME)
+
+# Do tej skali widać rowy, drogi leśne oraz nazwy szlaków i punktów
+DETAIL_SCALE = 55000
+
+TOPO_PARAMS = {
+    "contextualWMSLegend": "0", "crs": "EPSG:2180", "dpiMode": "7", "featureCount": "10",
+    "format": "image/jpeg", "layers": "MAPA TOPOGRAFICZNA", "styles": "default", "tileMatrixSet": "EPSG:2180",
+    # QGIS rozpoznaje WMTS po SERVICE=WMTS w adresie; bez tego pyta o WMS i serwer zwraca 500
+    "url": "https://mapy.geoportal.gov.pl/wss/service/WMTS/guest/wmts/TOPO?SERVICE=WMTS&REQUEST=GetCapabilities",
+}
+SHADE_PARAMS = {
+    "contextualWMSLegend": "0", "crs": "EPSG:2180", "dpiMode": "7", "featureCount": "10",
+    "format": "image/png", "layers": "Raster", "styles": "",
+    "url": "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMT/GRID1/WMS/ShadedRelief",
+}
+OTM_PARAMS = {"type": "xyz", "zmin": "0", "zmax": "17", "url": "https://tile.opentopomap.org/{z}/{x}/{y}.png"}
+
+
+def wms_uri(params):
+    uri = QgsDataSourceUri()
+    for k, v in params.items():
+        uri.setParam(k, v)
+    return bytes(uri.encodedUri()).decode()
+
+
+def line(color, width, pen=Qt.SolidLine, offset=0.0, alpha=255):
+    c = QColor(color)
+    c.setAlpha(alpha)
+    sl = QgsSimpleLineSymbolLayer(c, width)
+    sl.setPenStyle(pen)
+    sl.setPenCapStyle(Qt.RoundCap)
+    sl.setPenJoinStyle(Qt.RoundJoin)
+    sl.setOffset(offset)
+    return sl
+
+
+def outline(color, width, pen=Qt.SolidLine):
+    return QgsSimpleFillSymbolLayer(QColor(0, 0, 0, 0), Qt.NoBrush, QColor(color), pen, width)
+
+
+def symbol(cls, *layers):
+    # Konstruktor z listą warstw w tym buildzie PyQGIS powoduje segfault
+    sym = cls()
+    sym.deleteSymbolLayer(0)
+    for sl in layers:
+        sym.appendSymbolLayer(sl)
+    return sym
+
+
+def marker(**props):
+    return symbol(QgsMarkerSymbol, QgsSimpleMarkerSymbolLayer.create({k: str(v) for k, v in props.items()}))
+
+
+def text_format(size, color="#202020", bold=False, italic=False, buffer=1.0):
+    fmt = QgsTextFormat()
+    font = QFont("Noto Sans")
+    font.setBold(bold)
+    font.setItalic(italic)
+    fmt.setFont(font)
+    fmt.setSize(size)
+    fmt.setColor(QColor(color))
+    buf = QgsTextBufferSettings()
+    buf.setEnabled(True)
+    buf.setSize(buffer)
+    buf.setColor(QColor(255, 255, 255, 220))
+    fmt.setBuffer(buf)
+    return fmt
+
+
+def labels(lyr, expr, fmt, placement=QgsPalLayerSettings.Line, max_scale=None):
+    s = QgsPalLayerSettings()
+    s.fieldName = expr
+    s.isExpression = True
+    s.setFormat(fmt)
+    s.placement = placement
+    if placement == QgsPalLayerSettings.Line:
+        s.placementFlags = QgsPalLayerSettings.OnLine
+        s.repeatDistance = 60
+        s.repeatDistanceUnit = QgsUnitTypes.RenderMillimeters
+    if max_scale:
+        s.scaleVisibility = True
+        s.minimumScale = max_scale
+        s.maximumScale = 0
+    lyr.setLabeling(QgsVectorLayerSimpleLabeling(s))
+    lyr.setLabelsEnabled(True)
+    return s
+
+
+def categorized(lyr, field, defs):
+    lyr.setRenderer(QgsCategorizedSymbolRenderer(field, [QgsRendererCategory(v, sym, t) for v, t, sym in defs]))
+
+
+# --- style ---------------------------------------------------------------------------------------
+
+def _area_with_band(color, width, band_alpha=90, band=2.4):
+    # półprzezroczysty pas po wewnętrznej stronie granicy zamiast wypełnienia, żeby nie zasłaniać podkładu
+    return symbol(QgsFillSymbol, line(color, band, offset=-band / 2, alpha=band_alpha), outline(color, width))
+
+
+def style_ochrona(lyr, key):
+    root = QgsRuleBasedRenderer.Rule(None)
+
+    def rule(sym, expr, title):
+        root.appendChild(QgsRuleBasedRenderer.Rule(sym, filterExp=expr, label=title))
+
+    if key == "parki_narodowe":
+        rule(_area_with_band("#0b5d1e", 1.0), "\"typ\" = 'obszar'", "Park narodowy")
+        rule(symbol(QgsFillSymbol, outline("#0b5d1e", 0.5, Qt.DashLine)), "\"typ\" = 'otulina'", "Otulina parku narodowego")
+    elif key == "parki_krajobrazowe":
+        rule(_area_with_band("#1b6e2a", 0.9), "\"typ\" = 'obszar'", "Park krajobrazowy")
+        rule(symbol(QgsFillSymbol, outline("#4f8a3c", 0.5, Qt.DashLine)), "\"typ\" = 'otulina'", "Otulina parku krajobrazowego")
+    elif key == "rezerwaty":
+        rule(_area_with_band("#c62828", 0.6, 70, 1.6), "\"typ\" = 'obszar'", "Rezerwat przyrody")
+        rule(symbol(QgsFillSymbol, outline("#c62828", 0.35, Qt.DotLine)), "\"typ\" = 'otulina'", "Otulina rezerwatu")
+    elif key == "natura2000":
+        rule(symbol(QgsFillSymbol, outline("#6a1b9a", 0.45, Qt.DashLine)), "\"rodzaj\" = 'siedliskowy'",
+             "Natura 2000 – obszar siedliskowy")
+        rule(symbol(QgsFillSymbol, outline("#00838f", 0.45, Qt.DashLine)), "\"rodzaj\" = 'ptasi'",
+             "Natura 2000 – obszar ptasi")
+    elif key == "ochk":
+        rule(symbol(QgsFillSymbol, outline("#9e9d24", 0.45, Qt.DashDotLine)), "TRUE", "Obszar chronionego krajobrazu")
+    lyr.setRenderer(QgsRuleBasedRenderer(root))
+
+    if key in ("parki_narodowe", "parki_krajobrazowe"):
+        labels(lyr, "CASE WHEN \"typ\" = 'obszar' THEN regexp_replace(\"nazwa\", ' im(\\\\.|ienia) .*$', '') END",
+               text_format(9, "#1b5e20", italic=True, bold=True), QgsPalLayerSettings.OverPoint)
+    elif key == "rezerwaty":
+        labels(lyr, "CASE WHEN \"typ\" = 'obszar' THEN 'rez. ' || \"nazwa\" END",
+               text_format(6.5, "#8e1b1b", italic=True), QgsPalLayerSettings.OverPoint, DETAIL_SCALE)
+
+
+def style_zanocuj(lyr):
+    sym = symbol(QgsFillSymbol, QgsSimpleFillSymbolLayer(QColor(255, 140, 0, 70), Qt.SolidPattern,
+                                                         QColor(0, 0, 0, 0), Qt.NoPen, 0))
+    hatch = QgsLinePatternFillSymbolLayer.create({"lineangle": "45", "distance": "2.5", "distance_unit": "MM"})
+    hatch.setSubSymbol(QgsLineSymbol.createSimple({"line_color": "224,106,0,255", "line_width": "0.25"}))
+    sym.appendSymbolLayer(hatch)
+    sym.appendSymbolLayer(outline("#d35400", 0.7))
+    lyr.setRenderer(QgsSingleSymbolRenderer(sym))
+    expr = ("'Zanocuj w lesie' || '\\n' || 'Nadl. ' || "
+            "title(regexp_substr(\"link\", 'https://([a-z]+)\\\\.')) || ' · ' || "
+            "format_number(\"pow_ha\", 0) || ' ha'")
+    labels(lyr, expr, text_format(8.5, "#a04000", bold=True), QgsPalLayerSettings.OverPoint)
+
+
+def style_szlaki_osm(lyr):
+    root = QgsRuleBasedRenderer.Rule(None)
+    # wszystkie szlaki przerywane; rodzaj rozróżnia długość kresek [mm] (None = kropki)
+    for rodzaj, title, dashes, width in [
+        ("pieszy", "Szlaki piesze", [3.5, 1.5], 0.5),
+        ("rowerowy", "Szlaki rowerowe", [1.6, 1.2], 0.4),
+        ("konny", "Szlaki konne", None, 0.45),
+        ("narciarski", "Szlaki narciarskie", [3.0, 1.0, 0.6, 1.0], 0.4),
+    ]:
+        halo = line("#ffffff", width + 0.4, alpha=170)
+        main = line("#666666", width, Qt.DotLine if dashes is None else Qt.SolidLine)
+        if dashes:
+            main.setPenCapStyle(Qt.FlatCap)
+            main.setUseCustomDashPattern(True)
+            main.setCustomDashVector(dashes)
+        main.setDataDefinedProperty(QgsSymbolLayer.PropertyStrokeColor, QgsProperty.fromField("kolor"))
+        root.appendChild(QgsRuleBasedRenderer.Rule(symbol(QgsLineSymbol, halo, main),
+                                                   filterExp=f"\"rodzaj\" = '{rodzaj}'", label=title))
+    lyr.setRenderer(QgsRuleBasedRenderer(root))
+    labels(lyr, "\"nazwa\"", text_format(7, "#303030", italic=True), max_scale=DETAIL_SCALE)
+
+
+def style_szlaki_lp(lyr):
+    lyr.setRenderer(QgsSingleSymbolRenderer(symbol(QgsLineSymbol, line("#ffffff", 0.85, alpha=170),
+                                                   line("#8b4513", 0.45, Qt.DotLine))))
+    labels(lyr, "\"nazwa\"", text_format(7, "#6b3410", italic=True), max_scale=DETAIL_SCALE)
+
+
+def style_sciezki_dydaktyczne(lyr):
+    lyr.setRenderer(QgsSingleSymbolRenderer(symbol(QgsLineSymbol, line("#ffffff", 1.3, alpha=170),
+                                                   line("#8e24aa", 0.7, Qt.DashDotLine))))
+    labels(lyr, "\"nazwa\"", text_format(7, "#6a1b7a", italic=True), max_scale=DETAIL_SCALE)
+
+
+def style_drogi(lyr):
+    defs = [
+        ("track", "Drogi leśne i polne", "#8d6e4a", 0.35, Qt.DashLine),
+        ("path", "Ścieżki", "#5d4037", 0.3, Qt.DotLine),
+        ("footway", "Chodniki i ścieżki piesze", "#5d4037", 0.3, Qt.DotLine),
+        ("cycleway", "Drogi rowerowe", "#1565c0", 0.35, Qt.SolidLine),
+        ("bridleway", "Drogi do jazdy konnej", "#8b4513", 0.3, Qt.DotLine),
+        ("steps", "Schody", "#5d4037", 0.5, Qt.DotLine),
+    ]
+    categorized(lyr, "highway", [(v, t, symbol(QgsLineSymbol, line(c, w, pen))) for v, t, c, w, pen in defs])
+    lyr.setScaleBasedVisibility(True)
+    lyr.setMinimumScale(DETAIL_SCALE)
+    lyr.setMaximumScale(0)
+
+
+def style_wody(lyr):
+    lyr.setRenderer(QgsSingleSymbolRenderer(symbol(QgsFillSymbol, QgsSimpleFillSymbolLayer(
+        QColor(120, 190, 240, 170), Qt.SolidPattern, QColor("#3a86c8"), Qt.SolidLine, 0.15))))
+
+
+def style_cieki(lyr):
+    root = QgsRuleBasedRenderer.Rule(None)
+    for filt, title, width, max_denom in [
+        ("\"waterway\" = 'river'", "Rzeki", 0.7, 0),
+        ("\"waterway\" = 'canal'", "Kanały", 0.5, 0),
+        ("\"waterway\" = 'stream'", "Strumienie i potoki", 0.3, 0),
+        # rowy są bardzo liczne, w małych skalach zaciemniałyby mapę
+        ("\"waterway\" IN ('ditch', 'drain')", "Rowy melioracyjne", 0.18, DETAIL_SCALE),
+    ]:
+        rule = QgsRuleBasedRenderer.Rule(symbol(QgsLineSymbol, line("#29a8e0", width)), filterExp=filt, label=title)
+        if max_denom:
+            rule.setMinimumScale(max_denom)
+        root.appendChild(rule)
+    lyr.setRenderer(QgsRuleBasedRenderer(root))
+    s = labels(lyr, "CASE WHEN \"waterway\" IN ('river', 'canal', 'stream') THEN \"name\" END",
+               text_format(7, "#0b6fa4", italic=True))
+    s.repeatDistance = 90
+    s.placementFlags = QgsPalLayerSettings.AboveLine | QgsPalLayerSettings.MapOrientation
+    # w OSM rzeki są pocięte na wiele odcinków; bez scalania nazwa powtarza się na każdym
+    s.lineSettings().setMergeLines(True)
+    lyr.setLabeling(QgsVectorLayerSimpleLabeling(s))
+
+
+def style_baza(lyr):
+    lyr.setRenderer(QgsSingleSymbolRenderer(marker(name="square", size=3.2, color="21,101,192,255",
+                                                   outline_color="255,255,255,255", outline_width=0.4)))
+    labels(lyr, "\"nazwa\"", text_format(7.5, "#0d47a1"), QgsPalLayerSettings.AroundPoint, DETAIL_SCALE)
+
+
+def style_zrodla(lyr):
+    categorized(lyr, "rodzaj", [
+        ("woda pitna", "Woda pitna", marker(name="circle", size=3, color="0,119,204,255",
+                                            outline_color="255,255,255,255", outline_width=0.5)),
+        ("źródło", "Źródło", marker(name="circle", size=1.8, color="255,255,255,255",
+                                    outline_color="0,119,204,255", outline_width=0.45)),
+        ("studnia", "Studnia", marker(name="square", size=2.4, color="0,119,204,255",
+                                      outline_color="255,255,255,255", outline_width=0.4)),
+    ])
+    labels(lyr, "\"nazwa\"", text_format(7, "#005a9c", italic=True), QgsPalLayerSettings.AroundPoint, DETAIL_SCALE)
+
+
+def style_biwaki(lyr):
+    white = "255,255,255,255"
+    categorized(lyr, "rodzaj", [
+        ("pole biwakowe", "Pole biwakowe", marker(name="triangle", size=3.4, color="46,125,50,255",
+                                                  outline_color=white, outline_width=0.4)),
+        ("schron", "Schron", marker(name="triangle", size=3.4, color=white, outline_color="46,125,50,255",
+                                    outline_width=0.6)),
+        ("wiata", "Wiata", marker(name="square", size=2.6, color="109,76,65,255", outline_color=white,
+                                  outline_width=0.4)),
+        ("miejsce na ognisko", "Miejsce na ognisko", marker(name="circle", size=2.2, color="230,81,0,255",
+                                                            outline_color=white, outline_width=0.4)),
+        ("miejsce odpoczynku", "Miejsce odpoczynku", marker(name="diamond", size=2.6, color="141,110,99,255",
+                                                            outline_color=white, outline_width=0.4)),
+    ])
+    labels(lyr, "\"nazwa\"", text_format(6.5, "#2e5d32", italic=True), QgsPalLayerSettings.AroundPoint, DETAIL_SCALE)
+
+
+def style_widokowe(lyr):
+    categorized(lyr, "rodzaj", [
+        ("punkt widokowy", "Punkt widokowy", marker(name="star", size=3.6, color="106,27,154,255",
+                                                    outline_color="255,255,255,255", outline_width=0.3)),
+        ("wieża widokowa", "Wieża widokowa", marker(name="triangle", size=3.4, color="106,27,154,255",
+                                                    outline_color="255,255,255,255", outline_width=0.4)),
+    ])
+    labels(lyr, "\"nazwa\"", text_format(6.5, "#4a148c", italic=True), QgsPalLayerSettings.AroundPoint, DETAIL_SCALE)
+
+
+def style_stacje(lyr):
+    lyr.setRenderer(QgsSingleSymbolRenderer(marker(name="square", size=2.8, color="255,255,255,255",
+                                                   outline_color="0,0,0,255", outline_width=0.6)))
+    labels(lyr, "\"nazwa\"", text_format(7, "#000000", bold=True), QgsPalLayerSettings.AroundPoint, DETAIL_SCALE)
+
+
+def style_sklepy(lyr):
+    lyr.setRenderer(QgsSingleSymbolRenderer(marker(name="diamond", size=2.4, color="239,108,0,255",
+                                                   outline_color="255,255,255,255", outline_width=0.3)))
+
+
+# kolejność od góry; (warstwa GPKG, tytuł w projekcie, styl, grupa)
+LAYERS = [
+    ("poi_stacje", "Stacje i przystanki kolejowe (OSM)", style_stacje, "Turystyka"),
+    ("poi_sklepy", "Sklepy spożywcze (OSM)", style_sklepy, "Turystyka"),
+    ("poi_widokowe", "Punkty i wieże widokowe (OSM)", style_widokowe, "Turystyka"),
+    ("poi_biwaki", "Biwaki, wiaty i schrony (OSM)", style_biwaki, "Turystyka"),
+    ("baza_noclegowa_lp", "Baza noclegowa (LP)", style_baza, "Turystyka"),
+    ("poi_zrodla", "Źródła i woda pitna (OSM)", style_zrodla, "Turystyka"),
+    ("szlaki_osm", "Szlaki turystyczne (OSM)", style_szlaki_osm, "Turystyka"),
+    ("szlaki_lp", "Szlaki Lasów Państwowych", style_szlaki_lp, "Turystyka"),
+    ("sciezki_dydaktyczne", "Ścieżki dydaktyczne (LP)", style_sciezki_dydaktyczne, "Turystyka"),
+    ("zanocuj_w_lesie", "Zanocuj w lesie (LP)", style_zanocuj, "Turystyka"),
+    ("cieki_osm", "Cieki (OSM)", style_cieki, "Wody"),
+    ("wody_osm", "Wody powierzchniowe (OSM)", style_wody, "Wody"),
+    ("ochrona_rezerwaty", "Rezerwaty przyrody (GDOŚ)", lambda l: style_ochrona(l, "rezerwaty"), "Ochrona przyrody"),
+    ("ochrona_parki_narodowe", "Parki narodowe (GDOŚ)", lambda l: style_ochrona(l, "parki_narodowe"), "Ochrona przyrody"),
+    ("ochrona_parki_krajobrazowe", "Parki krajobrazowe (GDOŚ)", lambda l: style_ochrona(l, "parki_krajobrazowe"),
+     "Ochrona przyrody"),
+    ("ochrona_natura2000", "Natura 2000 (GDOŚ)", lambda l: style_ochrona(l, "natura2000"), "Ochrona przyrody"),
+    ("ochrona_ochk", "Obszary chronionego krajobrazu (GDOŚ)", lambda l: style_ochrona(l, "ochk"), "Ochrona przyrody"),
+    ("drogi_lesne_osm", "Drogi leśne i ścieżki (OSM)", style_drogi, "Drogi i ścieżki"),
+]
+
+
+def gpkg_layers(gpkg):
+    ds = ogr.Open(gpkg)
+    return {ds.GetLayer(i).GetName() for i in range(ds.GetLayerCount())} if ds else set()
+
+
+def zbuduj_projekt(qgz, gpkg, topo10k, cieniowanie, view_box, title):
+    proj = QgsProject.instance()
+    proj.clear()
+    proj.setTitle(title)
+    proj.setCrs(QgsCoordinateReferenceSystem("EPSG:2180"))
+    proj.writeEntryBool("Paths", "/Absolute", False)
+    present = gpkg_layers(gpkg)
+    tree = proj.layerTreeRoot()
+    groups = {}
+
+    def add(lyr, group, visible=True):
+        if not lyr.isValid():
+            print(f"    ! warstwa {lyr.name()} niepoprawna – pomijam")
+            return None
+        if group not in groups:
+            groups[group] = tree.addGroup(group)
+        proj.addMapLayer(lyr, False)
+        node = groups[group].addLayer(lyr)
+        node.setItemVisibilityChecked(visible)
+        node.setExpanded(False)
+        return lyr
+
+    for name, title_l, style, group in LAYERS:
+        if name not in present:
+            continue
+        lyr = QgsVectorLayer(f"{gpkg}|layername={name}", title_l, "ogr")
+        if lyr.isValid():
+            style(lyr)
+        add(lyr, group)
+
+    if cieniowanie:
+        shade = QgsRasterLayer(wms_uri(SHADE_PARAMS), SHADE_NAME, "wms")
+        if shade.isValid():
+            shade.setBlendMode(QPainter.CompositionMode_Multiply)
+            shade.renderer().setOpacity(0.35)
+        add(shade, "Podkład")
+    add(QgsRasterLayer(wms_uri(TOPO_PARAMS), TOPO_NAME, "wms"), "Podkład")
+    if topo10k:
+        lyr = QgsRasterLayer(topo10k, TOPO10K_NAME, "gdal")
+        # odczyt z piramid zamiast pełnej rozdzielczości – inaczej eksport dużych arkuszy trwa wiele minut
+        lyr.resampleFilter().setMaxOversampling(1.0)
+        add(lyr, "Podkład", visible=False)
+    add(QgsRasterLayer(wms_uri(OTM_PARAMS), OTM_NAME, "wms"), "Podkład", visible=False)
+
+    proj.viewSettings().setDefaultViewExtent(QgsReferencedRectangle(QgsRectangle(*view_box), proj.crs()))
+    if not proj.write(qgz):
+        raise RuntimeError(f"Nie udało się zapisać {qgz}")
+    return proj
