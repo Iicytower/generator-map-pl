@@ -1,12 +1,10 @@
-"""Generator map turystycznych dla dowolnego prostokąta w Polsce.
+"""Generator map turystycznych dla dowolnego prostokąta w Polsce – wersja bez okna.
 
-Uruchomienie: generator/mapa.sh  (pyta krok po kroku i zapisuje wyniki w obszary/<nazwa>/)
+Bez argumentów pyta krok po kroku. Z plikiem zadania (--zadanie) albo flagami działa bez pytań;
+pyta tylko o folder na wyniki, jeśli nie podano go w pliku ani flagą --wyniki.
 """
-import datetime
+import argparse
 import json
-import math
-import os
-import shutil
 import sys
 
 try:
@@ -15,15 +13,8 @@ except ImportError:
     pass
 
 import geo
-import pobieranie
-from warstwy import OPCJE, GDOS_LAYERS, OSM_KEYS
-
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BDL_KEYS = {"zanocuj", "szlaki", "sciezki_dydaktyczne", "baza_lp"}
-DATA_KEYS = set(GDOS_LAYERS) | OSM_KEYS | BDL_KEYS  # opcje wymagające pobrania danych
-# względny czas eksportu i rozmiar PDF przy 600 dpi (pomiar: arkusz A3)
-EXPORT_TIME = {300: 1, 600: 2.5}
-SIZE_600 = "3–4"
+import zadanie as zd
+from warstwy import OPCJE, OSM_KEYS
 
 
 # --- pytania -------------------------------------------------------------------------------------
@@ -62,7 +53,7 @@ def ask_parsed(prompt, parser, default=None):
 
 
 def parse_paper(text):
-    if text.upper() not in ("A3", "A4"):
+    if text.upper() not in zd.FORMATY_ZESTAWOW:
         raise ValueError("wpisz A4 albo A3")
     return text.upper()
 
@@ -73,16 +64,22 @@ def parse_name(text):
     return text
 
 
-def header(text):
-    print(f"\n=== {text} ===")
-
-
-# --- kroki ---------------------------------------------------------------------------------------
-
 def parse_dpi(text):
     if text.strip() not in ("300", "600"):
         raise ValueError("Wpisz 300 albo 600.")
     return int(text)
+
+
+header = zd.header
+
+
+# --- kroki ---------------------------------------------------------------------------------------
+
+def ask_folder():
+    header("Folder na wyniki")
+    print("Program utworzy w nim podfolder z nazwą obszaru (wydruki, podglądy, pobrane dane).")
+    last = zd.ostatni_folder()
+    return ask_parsed(f"Folder [{last}]: ", zd.sprawdz_folder, zd.sprawdz_folder(last))
 
 
 def ask_area(meta):
@@ -94,10 +91,10 @@ def ask_area(meta):
     while True:
         p1 = ask_parsed("  Pierwszy narożnik: ", geo.parse_point)
         p2 = ask_parsed("  Drugi narożnik:    ", geo.parse_point)
-        box = geo.ll_box_to_2180(p1, p2)
-        w, h = geo.size_km(box)
-        if w < 0.5 or h < 0.5:
-            print("  ! Prostokąt jest za mały (co najmniej 0,5 km na bok). Podaj narożniki jeszcze raz.")
+        try:
+            w, h = zd.sprawdz_obszar(p1, p2)
+        except ValueError as e:
+            print(f"  ! {str(e).capitalize()}. Podaj narożniki jeszcze raz.")
             continue
         print(f"  Obszar: od {min(p1[0], p2[0]):.4f} do {max(p1[0], p2[0]):.4f} N, "
               f"od {min(p1[1], p2[1]):.4f} do {max(p1[1], p2[1]):.4f} E – {w:.1f} × {h:.1f} km ({w * h:.0f} km²)")
@@ -105,39 +102,32 @@ def ask_area(meta):
             return p1, p2
 
 
-def orient_pl(o):
-    return "poziomo" if o == "landscape" else "pionowo"
-
-
 def ask_products(box):
-    singles, sets = [], []
     header("Pojedyncze arkusze z całym obszarem")
     while True:
         a = ask("Formaty oddzielone przecinkami (A3, A2, A1, A0) albo Enter, aby pominąć: ").upper()
         papers = [p.strip() for p in a.replace(";", ",").replace(" ", ",").split(",") if p.strip()]
-        bad = [p for p in papers if p not in ("A3", "A2", "A1", "A0")]
+        bad = [p for p in papers if p not in zd.FORMATY_ARKUSZY]
         if bad:
             print(f"  ! Nieznany format: {', '.join(bad)}")
             continue
         break
-    for p in dict.fromkeys(papers):
-        s = geo.plan_single(p, box)
-        print(f"  {p}: {orient_pl(s.orientation)}, skala {geo.fmt_scale(s.scale)}")
-        singles.append(s)
+    papers = list(dict.fromkeys(papers))
+    for p in papers:
+        print(f"  {zd.opis_arkusza(geo.plan_single(p, box))}")
 
     header("Zestawy kartek do sklejenia")
-    while ask_yn("Dodać zestaw?" if not sets else "Dodać kolejny zestaw?", not singles and not sets):
+    sets = []
+    while ask_yn("Dodać zestaw?" if not sets else "Dodać kolejny zestaw?", not papers and not sets):
         scale = ask_parsed("  Skala (np. 1:25 000, 25000 albo 25k): ", geo.parse_scale)
         paper = ask_parsed("  Format kartek, A4 czy A3 [A3]: ", parse_paper, "A3")
         ts = geo.plan_tiles(paper, scale, box, len(sets) + 1)
-        cw, ch = geo.size_km(ts.coverage)
-        print(f"  {ts.rows * ts.cols} kartek {paper} {orient_pl(ts.orientation)}, "
-              f"{ts.cols} kolumn × {ts.rows} rzędów, po sklejeniu mapa {cw:.1f} × {ch:.1f} km")
-        if ts.rows * ts.cols > 40:
+        print(f"  {zd.opis_zestawu(ts)}")
+        if ts.rows * ts.cols > zd.DUZO_KARTEK:
             print("  ! To dużo kartek – rozważ mniejszą skalę albo większy format.")
         if ask_yn("  Zatwierdzić ten zestaw?", True):
-            sets.append(ts)
-    return singles, sets
+            sets.append((scale, paper))
+    return papers, sets
 
 
 def ask_layers(selected):
@@ -160,161 +150,118 @@ def ask_layers(selected):
                 print(f"  ! Pomijam „{tok}”")
 
 
-def attribution(keys, date):
-    parts = ["Podkład © GUGiK"]
-    if keys & set(GDOS_LAYERS):
-        parts.append("formy ochrony przyrody: GDOŚ")
-    if keys & BDL_KEYS:
-        parts.append("Lasy Państwowe (Bank Danych o Lasach)")
-    if keys & OSM_KEYS:
-        parts.append("© współtwórcy OpenStreetMap (ODbL)")
-    return " · ".join(parts + [f"stan danych {date}", "PL-1992"])
+# --- tryb z pytaniami ----------------------------------------------------------------------------
 
-
-def covers(outer, inner):
-    return outer[0] <= inner[0] and outer[1] <= inner[1] and outer[2] >= inner[2] and outer[3] >= inner[3]
-
-
-def file_plan(slug, singles, sets):
-    plan = [(f"{slug}_{s.paper}_1-{s.scale}", s) for s in singles]
-    for ts in sets:
-        n = ts.rows * ts.cols
-        plan += [(f"{slug}_zestaw{s.set_nr}_{n}x{s.paper}_1-{s.scale}_arkusz{s.nr:02d}", s) for s in ts.sheets]
-    return plan
-
-
-# --- główny przebieg ------------------------------------------------------------------------------
-
-def main():
+def interaktywnie():
     print("Generator map turystycznych (dane: GUGiK, GDOŚ, Lasy Państwowe, OpenStreetMap)")
+    folder = ask_folder()
     header("Obszar")
     name = ask_parsed("Nazwa obszaru (np. Kozienice wschód): ", parse_name)
-    slug = geo.slugify(name)
-    out_dir = os.path.join(ROOT, "obszary", slug)
-    meta_path = os.path.join(out_dir, "meta.json")
-    meta = json.load(open(meta_path, encoding="utf-8")) if os.path.exists(meta_path) else None
-    print(f"  Wyniki: {out_dir}")
-    p1, p2 = ask_area(meta)
-    box = geo.ll_box_to_2180(p1, p2)
+    z = zd.Zadanie(folder, name, None, None)
+    meta = zd.wczytaj_meta(z.out_dir)
+    print(f"  Wyniki: {z.out_dir}")
+    z.p1, z.p2 = ask_area(meta)
+    box = geo.ll_box_to_2180(z.p1, z.p2)
 
-    singles, sets = ask_products(box)
-    if not singles and not sets:
+    z.arkusze, z.zestawy = ask_products(box)
+    if not z.arkusze and not z.zestawy:
         sys.exit("Nie wybrano żadnych wydruków – koniec.")
-
-    selected = ask_layers(set(meta["layers"]) if meta else {o.key for o in OPCJE if o.default})
-
-    sheets = singles + [s for ts in sets for s in ts.sheets]
-    data_box = geo.grow(geo.union([s.extent for s in sheets]), 500)
-    ll = geo.box_2180_to_ll(data_box)
-    need = selected & DATA_KEYS
-    dw, dh = geo.size_km(data_box)
+    z.warstwy = ask_layers(set(meta["layers"]) if meta else set(zd.DOMYSLNE_WARSTWY))
+    plan = zd.przygotuj(z)
 
     header("Podsumowanie")
+    dw, dh = geo.size_km(plan.data_box)
     print(f"  Zasięg danych (wszystkie arkusze + 0,5 km): {dw:.1f} × {dh:.1f} km ({dw * dh:.0f} km²)")
-    gpkg = os.path.join(out_dir, "dane", "obszar.gpkg")
-    reuse = bool(meta and os.path.exists(gpkg) and covers(meta["data_box"], data_box)
-                 and need <= set(meta["downloaded"]))
-    if reuse:
-        reuse = ask_yn(f"  Dane pobrane {meta['date']} obejmują ten zasięg. Użyć ich zamiast pobierać od nowa?", True)
-    if not reuse:
-        if need & OSM_KEYS:
-            print(f"  OpenStreetMap: {len(pobieranie.chunks(ll))} zapytań do Overpass"
-                  + (" – duży obszar, pobieranie może potrwać kilkanaście minut" if dw * dh > 5000 else ""))
+    z.uzyj_pobranych = plan.reuse_possible and ask_yn(
+        f"  Dane pobrane {plan.meta['date']} obejmują ten zasięg. Użyć ich zamiast pobierać od nowa?", True)
+    if not z.uzyj_pobranych and plan.need & OSM_KEYS:
+        print(f"  {zd.opis_osm(plan)}")
 
-    topo10k = os.path.join(out_dir, "dane", "topo_10k.tif")
-    have_10k = bool(meta and meta.get("box_10k") and os.path.exists(topo10k) and covers(meta["box_10k"], data_box))
-    if have_10k:
-        with_10k = ask_yn("  Podkład 1:10 000 jest już pobrany. Zrobić też wariant wydruków z tym podkładem?", True)
-        download_10k = False
+    if plan.have_10k:
+        z.podklad_10k = ask_yn("  Podkład 1:10 000 jest już pobrany. Zrobić też wariant wydruków z tym podkładem?", True)
     else:
-        tiles, mb, minutes = pobieranie.szacuj_10k(data_box)
-        print(f"  Podkład 1:10 000 (wygląd jak przy dużym przybliżeniu): ok. {tiles} kafli, "
-              f"{mb:.0f} MB, {max(1, math.ceil(minutes))} min pobierania")
-        with_10k = download_10k = ask_yn("  Pobrać go i zrobić drugi wariant wydruków?", False)
+        print(f"  Podkład 1:10 000 (wygląd jak przy dużym przybliżeniu): {zd.opis_10k(plan)}")
+        z.podklad_10k = ask_yn("  Pobrać go i zrobić drugi wariant wydruków?", False)
 
-    plan = file_plan(slug, singles, sets)
-    n_pdf = len(plan) * (2 if with_10k else 1)
-    a3_equiv = sum(geo.PAPER[s.paper][0] * geo.PAPER[s.paper][1] / (420 * 297) for _, s in plan)
-    # z testów: ok. 45 s na arkusz A3 w wariancie wg skali przy 300 dpi, drugi wariant podobnie
-    est = {d: max(1, math.ceil(a3_equiv * 45 * EXPORT_TIME[d] * (2 if with_10k else 1) / 60)) for d in EXPORT_TIME}
-    print(f"  Wydruki: {n_pdf} plików PDF")
+    est = plan.czas_eksportu(z.podklad_10k)
+    print(f"  Wydruki: {plan.liczba_pdf(z.podklad_10k)} plików PDF")
     print(f"  Rozdzielczość: 300 dpi – eksport ok. {est[300]} min; 600 dpi – ostrzejszy podkład, "
-          f"pliki ok. {SIZE_600}× większe, eksport ok. {est[600]} min.\n"
+          f"pliki ok. {zd.SIZE_600}× większe, eksport ok. {est[600]} min.\n"
           "  Przy 600 dpi wariant wg skali dostaje dokładniejszą mapę GUGiK (inny wygląd niż przy 300 dpi).")
-    dpi = ask_parsed("  Rozdzielczość wydruków, 300 albo 600 [300]: ", parse_dpi, 300)
+    z.dpi = ask_parsed("  Rozdzielczość wydruków, 300 albo 600 [300]: ", parse_dpi, 300)
     if not ask_yn("Rozpocząć?", True):
         sys.exit("Przerwano.")
+    zd.wykonaj(z, plan)
 
-    date = datetime.date.today().isoformat()
-    os.makedirs(os.path.join(out_dir, "dane"), exist_ok=True)
-    failed = []
-    if not reuse:
-        header("Pobieranie danych")
-        raw = os.path.join(out_dir, "dane", "zrodla")
-        shutil.rmtree(raw, ignore_errors=True)
-        os.makedirs(raw)
-        if os.path.exists(gpkg):
-            os.remove(gpkg)
-        steps = [
-            ("formy ochrony przyrody (GDOŚ)", need & set(GDOS_LAYERS),
-             lambda k: pobieranie.pobierz_gdos(sorted(k), data_box, raw, gpkg)),
-            ("Lasy Państwowe (BDL)", need & BDL_KEYS, lambda k: pobieranie.pobierz_bdl(sorted(k), ll, raw, gpkg)),
-            ("OpenStreetMap", need & OSM_KEYS, lambda k: pobieranie.pobierz_osm(k, ll, raw, gpkg)),
-        ]
-        for label, keys, fn in steps:
-            if not keys:
-                continue
-            print(f"  {label}")
-            try:
-                fn(keys)
-            except Exception as e:  # jedno niedostępne źródło nie powinno przerywać całej mapy
-                print(f"  ! Nie udało się pobrać: {label}: {e}")
-                failed.append(label)
-        downloaded = sorted(need - {k for lbl, ks, _ in steps if lbl in failed for k in ks})
+
+# --- tryb bez pytań ------------------------------------------------------------------------------
+
+def argumenty():
+    p = argparse.ArgumentParser(
+        description="Generator map turystycznych. Bez argumentów pyta krok po kroku.",
+        epilog="Przykład: mapa.sh --wyniki ~/Mapy --nazwa \"Puszcza Kozienicka\" --rog1 \"51.70, 21.20\" "
+               "--rog2 \"51.50, 21.60\" --arkusz A1 --zestaw 1:25000 A3")
+    p.add_argument("--zadanie", metavar="PLIK", help="plik zadania JSON (np. zapisany w oknie programu); "
+                                                     "pozostałe flagi nadpisują jego wartości")
+    p.add_argument("--wyniki", metavar="FOLDER", help="folder na wyniki; obszar trafi do jego podfolderu")
+    p.add_argument("--nazwa", help="nazwa obszaru")
+    p.add_argument("--rog1", metavar="\"SZER, DŁ\"", help="pierwszy narożnik prostokąta")
+    p.add_argument("--rog2", metavar="\"SZER, DŁ\"", help="drugi narożnik prostokąta")
+    p.add_argument("--arkusz", action="append", choices=zd.FORMATY_ARKUSZY, type=str.upper,
+                   help="pojedynczy arkusz z całym obszarem; można podać kilka razy")
+    p.add_argument("--zestaw", action="append", nargs="+", metavar=("SKALA", "FORMAT"),
+                   help="zestaw kartek do sklejenia, np. --zestaw 1:25000 A3 (format A4 albo A3, domyślnie A3); "
+                        "można podać kilka razy")
+    p.add_argument("--warstwy", metavar="KLUCZE", help="warstwy oddzielone przecinkami (lista: --lista-warstw); "
+                                                       "domyślnie jak przy ostatnim uruchomieniu albo domyślne")
+    p.add_argument("--podklad-10k", action="store_true", default=None,
+                   help="dodatkowy wariant wydruków z podkładem 1:10 000")
+    p.add_argument("--dpi", type=int, choices=(300, 600), help="rozdzielczość wydruków (domyślnie 300)")
+    p.add_argument("--pobierz-od-nowa", action="store_true", help="nie używaj wcześniej pobranych danych")
+    p.add_argument("--lista-warstw", action="store_true", help="wypisz dostępne warstwy i zakończ")
+    return p.parse_args()
+
+
+def bez_pytan(args):
+    d = {}
+    if args.zadanie:
+        with open(args.zadanie, encoding="utf-8") as f:
+            d = json.load(f)
+    for key, val in (("folder", args.wyniki), ("nazwa", args.nazwa), ("rog1", args.rog1), ("rog2", args.rog2),
+                     ("arkusze", args.arkusz), ("dpi", args.dpi), ("podklad_10k", args.podklad_10k)):
+        if val is not None:
+            d[key] = val
+    if args.zestaw:
+        if any(len(z) > 2 for z in args.zestaw):
+            sys.exit("--zestaw przyjmuje skalę i opcjonalnie format, np. --zestaw 1:25000 A3")
+        d["zestawy"] = [{"skala": z[0], "format": z[1] if len(z) > 1 else "A3"} for z in args.zestaw]
+    if args.warstwy is not None:
+        d["warstwy"] = [k.strip() for k in args.warstwy.split(",") if k.strip()]
+    if args.pobierz_od_nowa:
+        d["uzyj_pobranych"] = False
+    if not d.get("folder"):
+        d["folder"] = ask_folder()
+    try:
+        z = zd.zadanie_ze_slownika(d)
+    except ValueError as e:
+        sys.exit(f"Błąd w zadaniu: {e}")
+    plan = zd.przygotuj(z)
+    header("Podsumowanie")
+    for line in zd.opis(z, plan):
+        print(f"  {line}")
+    zd.wykonaj(z, plan)
+
+
+def main():
+    args = argumenty()
+    if args.lista_warstw:
+        for o in OPCJE:
+            print(f"  {o.key:22s} {'[x]' if o.default else '[ ]'} {o.label}")
+        return
+    if any(v not in (None, False) for k, v in vars(args).items() if k != "lista_warstw"):
+        bez_pytan(args)
     else:
-        downloaded = meta["downloaded"]
-    if download_10k:
-        print("  podkład 1:10 000 (GUGiK)")
-        try:
-            pobieranie.pobierz_10k(data_box, topo10k)
-        except Exception as e:
-            print(f"  ! Nie udało się pobrać podkładu 1:10 000: {e}")
-            failed.append("podkład 1:10 000")
-            with_10k = False
-
-    if download_10k and with_10k:
-        box_10k = data_box
-    else:
-        box_10k = meta.get("box_10k") if have_10k else None
-    with open(meta_path, "w", encoding="utf-8") as f:
-        json.dump({"name": name, "p1": p1, "p2": p2, "layers": sorted(selected), "downloaded": downloaded,
-                   "data_box": data_box if not reuse else meta["data_box"],
-                   "date": date if not reuse else meta["date"],
-                   "box_10k": box_10k},
-                  f, ensure_ascii=False, indent=1)
-
-    header("Projekt QGIS i wydruki")
-    from qgis.core import QgsApplication
-    app = QgsApplication([], False)
-    QgsApplication.setPrefixPath("/app", True)
-    app.initQgis()
-    import projekt
-    import wydruki
-    qgz = os.path.join(out_dir, f"{slug}.qgz")
-    proj = projekt.zbuduj_projekt(qgz, gpkg, topo10k if with_10k else None, "cieniowanie" in selected, box, name)
-    print(f"  Projekt: {qgz}")
-    # wcześniejsze wydruki zostają; nadpisywane są tylko pliki o tej samej nazwie
-    os.makedirs(os.path.join(out_dir, "podglad"), exist_ok=True)
-    done = wydruki.generuj(proj, plan, out_dir, slug, name,
-                           attribution(set(downloaded) | ({"cieniowanie"} & selected), meta["date"] if reuse else date),
-                           "siatka" in selected, with_10k, dpi)
-
-    header("Gotowe")
-    print(f"  {len(done)} plików PDF w {os.path.join(out_dir, 'wydruki')}")
-    print(f"  Podglądy PNG: {os.path.join(out_dir, 'podglad')}")
-    print("  Drukuj w rzeczywistym rozmiarze (100%), bez dopasowania do strony.")
-    if failed:
-        print(f"  ! Nie pobrano: {', '.join(failed)} – tych warstw brakuje na mapach. Uruchom ponownie później.")
+        interaktywnie()
 
 
 if __name__ == "__main__":

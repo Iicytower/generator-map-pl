@@ -2,6 +2,12 @@
 
 Program przygotowuje gotowe do druku mapy turystyczne wybranego fragmentu Polski. Wystarczy podać nazwę obszaru i współrzędne dwóch rogów prostokąta, wybrać formaty kartek i warstwy. Resztę program robi sam: pobiera dane, dobiera skalę i zapisuje mapy w plikach PDF.
 
+Program działa na Windowsie i Linuksie i ma trzy wersje:
+
+- **z oknem** – `mapa-gui.bat` (Windows) albo `mapa-gui.sh` (Linux),
+- **w terminalu z pytaniami** – `mapa.bat` albo `mapa.sh` bez argumentów,
+- **bez pytań** – `mapa.bat` albo `mapa.sh` z plikiem zadania lub z argumentami, np. do automatyzacji.
+
 Na mapach mogą się znaleźć:
 
 - mapa topograficzna GUGiK jako podkład,
@@ -16,48 +22,68 @@ Na mapach mogą się znaleźć:
 
 ## Wymagania
 
-1. **Komputer z Linuksem** z obsługą Flatpaka, na przykład Ubuntu, Debian, Fedora albo Linux Mint.
-2. **Program QGIS zainstalowany przez Flatpak.** Jeśli go nie masz, otwórz Terminal i wpisz:
+1. **Zainstalowany QGIS w wersji 3.x** (zalecany 3.44 LTR). Program korzysta z QGIS-a do rysowania map, ale okno QGIS nie musi być otwarte. QGIS 4 nie jest jeszcze obsługiwany.
+   - **Windows:** pobierz instalator *Long Term Release* ze strony [qgis.org/download](https://qgis.org/download/) i zainstaluj z domyślnymi ustawieniami. Program sam znajdzie QGIS-a w `C:\Program Files\QGIS 3.…` albo w `C:\OSGeo4W`.
+   - **Linux (Flatpak):** otwórz Terminal i wpisz:
 
-   ```
-   flatpak install flathub org.qgis.qgis//lts
-   ```
+     ```
+     flatpak install flathub org.qgis.qgis//lts
+     ```
 
-   Program był sprawdzany z QGIS 3.28 LTS.
-3. **Połączenie z internetem.** Dane i podkłady mapowe są pobierane w trakcie pracy.
-4. **Wolne miejsce na dysku:** zwykle kilkadziesiąt do kilkuset MB. Przy podkładzie 1:10 000 i dużym obszarze może to być ponad 1 GB. Program pokazuje szacowany rozmiar, zanim cokolwiek pobierze.
-5. **Czas:** przygotowanie kompletu map trwa od kilku minut do ponad godziny. Zależy to od wielkości obszaru, liczby kartek i wybranej rozdzielczości.
+   - **Linux (pakiety dystrybucji):** zainstaluj QGIS 3.x razem z modułem Pythona, np. w Debianie i Ubuntu pakiety `qgis` i `python3-qgis`. Jeśli są dostępne obie instalacje, program użyje tej z pakietów.
+2. **Połączenie z internetem.** Dane i podkłady mapowe są pobierane w trakcie pracy.
+3. **Wolne miejsce na dysku:** zwykle kilkadziesiąt do kilkuset MB. Przy podkładzie 1:10 000 i dużym obszarze może to być ponad 1 GB. Program pokazuje szacowany rozmiar, zanim cokolwiek pobierze.
+4. **Czas:** przygotowanie kompletu map trwa od kilku minut do ponad godziny. Zależy to od wielkości obszaru, liczby kartek i wybranej rozdzielczości.
 
-Okno QGIS nie musi być otwarte. Nie trzeba też nic programować.
+Nie trzeba nic programować.
 
 ## Pobranie programu
 
-Na stronie repozytorium kliknij zielony przycisk **Code**, a potem **Download ZIP**. Rozpakuj archiwum do dowolnego folderu w swoim katalogu domowym, na przykład do `Dokumenty`.
+Gotowe paczki są na stronie [Releases](https://github.com/Iicytower/generator-map-pl/releases/latest):
 
-Nie rozpakowuj go do `/tmp`. QGIS z Flatpaka nie widzi tego folderu.
+- **Windows:** [generator-map-pl-windows.zip](https://github.com/Iicytower/generator-map-pl/releases/latest/download/generator-map-pl-windows.zip)
+- **Linux:** [generator-map-pl-linux.tar.gz](https://github.com/Iicytower/generator-map-pl/releases/latest/download/generator-map-pl-linux.tar.gz)
 
-## Uruchomienie
+Rozpakuj paczkę do dowolnego folderu, na przykład do `Dokumenty`. Powstanie folder `generator-map-pl`. Program nie wymaga instalacji: cały mieści się w tym folderze, więc można go też skopiować na pendrive'a albo na inny komputer z QGIS-em. Wersja paczki jest zapisana w pliku `WERSJA.txt`.
 
-1. Otwórz Terminal.
-2. Przejdź do rozpakowanego folderu (po pobraniu ZIP nazywa się `generator-map-pl-main`), na przykład:
+Nowa paczka powstaje automatycznie po każdej zmianie w gałęzi `main`. Przed publikacją GitHub Actions sprawdza, czy program uruchamia się z QGIS 3.44 na Linuksie i na Windowsie.
 
-   ```
-   cd ~/Dokumenty/generator-map-pl-main
-   ```
+Na Linuksie z QGIS-em z Flatpaka nie rozpakowuj programu do `/tmp`, bo QGIS z Flatpaka nie widzi tego folderu. Mapy też zapisuj poza `/tmp`.
 
-3. Uruchom program:
+## Wersja z oknem
 
-   ```
-   generator/mapa.sh
-   ```
+- **Windows:** kliknij dwukrotnie `mapa-gui.bat`.
+- **Linux:** uruchom `mapa-gui.sh`. Możesz kliknąć go dwukrotnie w menedżerze plików i wybrać „Uruchom”, jeśli menedżer na to pozwala, albo wpisać w Terminalu:
 
-4. Odpowiadaj na pytania i każdą odpowiedź zatwierdzaj klawiszem Enter.
-   - Sam Enter wybiera odpowiedź domyślną. Przy `[T/n]` oznacza to „tak”, a przy `[t/N]` „nie”.
-   - Program w każdej chwili możesz przerwać skrótem **Ctrl+C**.
+  ```
+  cd ~/Dokumenty/generator-map-pl
+  ./mapa-gui.sh
+  ```
+
+W oknie:
+
+1. **Obszar:** podaj nazwę i dwa przeciwległe rogi prostokąta. Rozwijana lista nazw pokazuje obszary wygenerowane wcześniej w folderze zapisu. Wybranie obszaru z listy wczytuje jego prostokąt i warstwy.
+2. **Pojedyncze arkusze i zestawy kartek:** zaznacz formaty arkuszy albo dodaj zestawy do sklejenia (skala i format kartek, potem **Dodaj**). Pod spodem od razu widać dobraną skalę albo liczbę kartek.
+3. **Warstwy i opcje:** zaznacz warstwy, wybierz rozdzielczość i podkład 1:10 000.
+4. **Podsumowanie** pokazuje zasięg danych, liczbę plików PDF, szacowany czas eksportu oraz to, czy zostaną użyte wcześniej pobrane dane.
+5. Kliknij **Generuj mapy…**. Program zapyta, gdzie zapisać mapy, i zacznie pracę. Przebieg widać w panelu po prawej. Przycisk **Przerwij** zatrzymuje pracę.
+
+**Zapisz zadanie…** zapisuje wszystkie ustawienia w pliku JSON, a **Wczytaj zadanie…** je przywraca. Takiego pliku można też użyć w wersji bez pytań.
+
+## Wersja w terminalu z pytaniami
+
+- **Windows:** kliknij dwukrotnie `mapa.bat`.
+- **Linux:** w Terminalu przejdź do folderu programu i uruchom `./mapa.sh`.
+
+Odpowiadaj na pytania i każdą odpowiedź zatwierdzaj klawiszem Enter.
+
+- Sam Enter wybiera odpowiedź domyślną, podaną w nawiasie. Przy `[T/n]` oznacza to „tak”, a przy `[t/N]` „nie”.
+- Program w każdej chwili możesz przerwać skrótem **Ctrl+C**.
 
 ### O co pyta program
 
-- **Nazwa obszaru**, na przykład `Puszcza Kozienicka`. Od niej pochodzi nazwa folderu z wynikami.
+- **Folder na wyniki.** Program utworzy w nim podfolder z nazwą obszaru. Domyślnie proponuje folder użyty ostatnio.
+- **Nazwa obszaru**, na przykład `Puszcza Kozienicka`. Od niej pochodzi nazwa podfolderu z wynikami.
 - **Dwa przeciwległe rogi prostokąta.** Najprościej skopiować je z Google Maps: kliknij prawym przyciskiem myszy na mapie i kliknij współrzędne, które pojawią się na górze menu. Na przykład `51.70, 21.20`. Można też wpisać stopnie, minuty i sekundy, na przykład `51°42'00"N 21°12'00"E`.
 - **Pojedyncze arkusze:** formaty A3, A2, A1, A0 w dowolnym połączeniu. Każdy arkusz pokazuje cały obszar, a skalę program dobiera sam.
 - **Zestawy do sklejenia:** podajesz skalę (na przykład `1:25 000`) i format kartek A4 lub A3. Program sam wylicza, ile kartek potrzeba. Kartki mają zakładkę 1 cm, oznaczoną kreskami na marginesie.
@@ -65,9 +91,57 @@ Nie rozpakowuj go do `/tmp`. QGIS z Flatpaka nie widzi tego folderu.
 - **Podkład 1:10 000:** opcjonalny drugi komplet map z bardzo szczegółowym podkładem, takim jak przy dużym przybliżeniu. Program podaje, ile danych trzeba będzie pobrać.
 - **Rozdzielczość: 300 albo 600 dpi.** 600 dpi daje ostrzejszy podkład, ale pliki są 3–4 razy większe, a eksport trwa dłużej.
 
+## Wersja bez pytań
+
+Gdy podasz plik zadania albo argumenty, program nie zadaje pytań. Wyjątkiem jest folder na wyniki: jeśli nie ma go w pliku zadania ani w argumencie `--wyniki`, program o niego zapyta.
+
+Z pliku zadania zapisanego w oknie programu:
+
+```
+./mapa.sh --zadanie ~/Mapy/kozienice.json
+```
+
+Z argumentami (na Windowsie `mapa.bat` zamiast `./mapa.sh`):
+
+```
+./mapa.sh --wyniki ~/Mapy --nazwa "Puszcza Kozienicka" --rog1 "51.70, 21.20" --rog2 "51.50, 21.60" \
+  --arkusz A1 --zestaw 1:25000 A3 --warstwy parki_narodowe,rezerwaty,szlaki,wody --dpi 300
+```
+
+| Argument | Znaczenie |
+|---|---|
+| `--zadanie PLIK` | plik zadania JSON; pozostałe argumenty nadpisują jego wartości |
+| `--wyniki FOLDER` | folder na wyniki; obszar trafi do jego podfolderu |
+| `--nazwa NAZWA` | nazwa obszaru |
+| `--rog1 "SZER, DŁ"`, `--rog2 "SZER, DŁ"` | rogi prostokąta; można je pominąć, jeśli obszar był już generowany w tym folderze |
+| `--arkusz A3` | pojedynczy arkusz z całym obszarem (A3, A2, A1, A0); można podać kilka razy |
+| `--zestaw SKALA [FORMAT]` | zestaw do sklejenia, np. `--zestaw 1:25000 A3`; format A4 albo A3, domyślnie A3; można podać kilka razy |
+| `--warstwy KLUCZE` | warstwy oddzielone przecinkami; domyślnie takie jak przy ostatnim generowaniu obszaru albo domyślne |
+| `--lista-warstw` | wypisuje klucze warstw i kończy pracę |
+| `--podklad-10k` | dodatkowy wariant wydruków z podkładem 1:10 000 |
+| `--dpi 300` albo `--dpi 600` | rozdzielczość wydruków, domyślnie 300 |
+| `--pobierz-od-nowa` | pobiera dane od nowa, nawet jeśli są już pobrane |
+
+Przykładowy plik zadania:
+
+```json
+{
+ "folder": "/home/jan/Mapy",
+ "nazwa": "Puszcza Kozienicka",
+ "rog1": [51.70, 21.20],
+ "rog2": [51.50, 21.60],
+ "arkusze": ["A1"],
+ "zestawy": [{"skala": "1:25000", "format": "A3"}],
+ "warstwy": ["parki_narodowe", "rezerwaty", "szlaki", "wody"],
+ "podklad_10k": false,
+ "dpi": 300,
+ "uzyj_pobranych": true
+}
+```
+
 ## Gdzie są gotowe mapy
 
-Wszystko trafia do folderu `obszary/<nazwa-obszaru>/` wewnątrz folderu programu:
+Wszystko trafia do podfolderu `<nazwa-obszaru>/` w folderze wybranym przed generowaniem. Domyślnie przy pierwszym uruchomieniu jest to folder `obszary/` wewnątrz folderu programu. Program zapamiętuje ostatnio wybrany folder w pliku `ustawienia.json` w folderze programu.
 
 | Folder lub plik | Zawartość |
 |---|---|
@@ -76,12 +150,19 @@ Wszystko trafia do folderu `obszary/<nazwa-obszaru>/` wewnątrz folderu programu
 | `podglad/` | Małe podglądy map (PNG) do szybkiego obejrzenia |
 | `<nazwa-obszaru>.qgz` | Projekt do otwarcia w QGIS (Projekt → Otwórz), żeby przeglądać mapę na ekranie |
 | `dane/` | Pobrane dane, wykorzystywane przy ponownym uruchomieniu |
+| `zadanie.json` | Ustawienia ostatniego generowania z okna programu |
 
-Gdy ponownie uruchomisz program z tą samą nazwą obszaru, może on użyć już pobranych danych. Wcześniejsze wydruki zostają, a nadpisywane są tylko pliki o tej samej nazwie.
+Gdy ponownie wygenerujesz obszar o tej samej nazwie w tym samym folderze, program może użyć już pobranych danych. Wcześniejsze wydruki zostają, a nadpisywane są tylko pliki o tej samej nazwie.
 
 ## Drukowanie
 
 Drukuj w **rzeczywistym rozmiarze (100%)** i wyłącz opcję „dopasuj do strony”. Tylko wtedy skala na wydruku się zgadza, a kartki z zestawu pasują do siebie po sklejeniu.
+
+## Gdy coś nie działa
+
+- **„Nie znaleziono QGIS 3.x”** – zainstaluj QGIS według sekcji *Wymagania*. Na Windowsie QGIS zainstalowany w nietypowym miejscu wskaż zmienną `QGIS_ROOT`, np. w wierszu poleceń: `set QGIS_ROOT=D:\QGIS 3.44.15`, a potem uruchom `mapa.bat` albo `mapa-gui.bat` z tego samego okna.
+- **„Permission denied” na Linuksie** (zdarza się przy pobraniu kodu jako ZIP zamiast paczki z Releases) – nadaj plikom prawo wykonania: `chmod +x mapa.sh mapa-gui.sh generator/qgis-python.sh`.
+- **Brakuje niektórych warstw na mapie** – któreś ze źródeł danych mogło być chwilowo niedostępne. Program wypisuje to na końcu pracy. Uruchom go ponownie później z opcją pobrania danych od nowa.
 
 ## Źródła danych
 

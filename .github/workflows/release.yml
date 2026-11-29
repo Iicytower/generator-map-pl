@@ -1,0 +1,79 @@
+name: Build i release
+
+# Każdy push na main: test uruchamiania z QGIS 3.44 na Linuksie i Windowsie,
+# potem paczki do pobrania (Windows .zip, Linux .tar.gz) w nowym release'ie.
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    container: qgis/qgis:3.44
+    steps:
+      - uses: actions/checkout@v5
+      - name: Uruchomienie wersji bez okna
+        run: ./mapa.sh --lista-warstw
+      - name: Start QGIS i dostawcy danych
+        run: generator/qgis-python.sh --offscreen -c "import sys; sys.path.insert(0, 'generator'); import zadanie; zadanie.uruchom_qgis()"
+
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Instalacja QGIS LTR
+        run: choco install qgis-ltr -y --no-progress
+      - name: Uruchomienie launcherów
+        shell: cmd
+        run: |
+          call mapa.bat --lista-warstw < NUL || exit /b 1
+          call generator\qgis-env.bat || exit /b 1
+          rem ten sam test, który robi mapa-gui.bat przed uruchomieniem okna
+          python -c "import osgeo.gdal, qgis.core, qgis.PyQt.QtWidgets" || exit /b 1
+          where pythonw || exit /b 1
+          python -c "import sys; sys.path.insert(0, 'generator'); import zadanie; zadanie.uruchom_qgis()" || exit /b 1
+
+  release:
+    needs: [test-linux, test-windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Paczki
+        run: |
+          VERSION="v$(date -u +%Y.%m.%d)-${GITHUB_RUN_NUMBER}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          # git archive: zawartość z commita, z prawami wykonania i końcami linii CRLF w plikach .bat
+          mkdir -p build/src
+          git archive HEAD | tar -x -C build/src
+          for os in linux windows; do
+            d="build/$os/generator-map-pl"
+            mkdir -p "$d"
+            cp -r build/src/README.md build/src/generator "$d/"
+            printf '%s\n%s\n' "$VERSION" "$GITHUB_SHA" > "$d/WERSJA.txt"
+          done
+          cp build/src/mapa.sh build/src/mapa-gui.sh build/linux/generator-map-pl/
+          rm -f build/linux/generator-map-pl/generator/*.bat
+          cp build/src/mapa.bat build/src/mapa-gui.bat build/windows/generator-map-pl/
+          rm -f build/windows/generator-map-pl/generator/*.sh
+          tar -czf generator-map-pl-linux.tar.gz -C build/linux generator-map-pl
+          (cd build/windows && zip -qr ../../generator-map-pl-windows.zip generator-map-pl)
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          Do pobrania:
+
+          - **Windows:** `generator-map-pl-windows.zip` – rozpakuj i uruchom `mapa-gui.bat` (okno) albo `mapa.bat` (terminal).
+          - **Linux:** `generator-map-pl-linux.tar.gz` – rozpakuj i uruchom `mapa-gui.sh` (okno) albo `mapa.sh` (terminal).
+
+          Wymagany zainstalowany QGIS 3.x (zalecany 3.44 LTR). Szczegóły w pliku README.md w paczce.
+          EOF
+          gh release create "$VERSION" generator-map-pl-windows.zip generator-map-pl-linux.tar.gz \
+            --target "$GITHUB_SHA" --title "$VERSION" --notes-file notes.md --generate-notes --latest

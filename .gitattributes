@@ -1,0 +1,3 @@
+# pliki .bat muszą mieć końce linii CRLF (cmd.exe źle obsługuje skoki do etykiet przy LF)
+*.bat -text
+*.sh text eol=lf
