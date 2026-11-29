@@ -5,6 +5,7 @@ pyta tylko o folder na wyniki, jeśli nie podano go w pliku ani flagą --wyniki.
 """
 import argparse
 import json
+import os
 import sys
 
 try:
@@ -13,8 +14,9 @@ except ImportError:
     pass
 
 import geo
+import magazyn
 import zadanie as zd
-from warstwy import OPCJE, OSM_KEYS
+from warstwy import OPCJE
 
 
 # --- pytania -------------------------------------------------------------------------------------
@@ -70,6 +72,12 @@ def parse_rog(text):
     return text.strip().lower()
 
 
+def parse_podklad(text):
+    if text.strip().lower() not in zd.PODKLADY:
+        raise ValueError(f"wpisz jedno z: {', '.join(zd.PODKLADY)}")
+    return text.strip().lower()
+
+
 def parse_dpi(text):
     if text.strip() not in ("300", "600"):
         raise ValueError("Wpisz 300 albo 600.")
@@ -83,7 +91,8 @@ header = zd.header
 
 def ask_folder():
     header("Folder na wyniki")
-    print("Program utworzy w nim podfolder z nazwą obszaru (wydruki, podglądy, pobrane dane).")
+    print("Program utworzy w nim podfolder z nazwą obszaru (wydruki i projekt QGIS). Pobrane dane trafiają "
+          f"do magazynu: {zd.folder_magazynu()}")
     last = zd.ostatni_folder()
     return ask_parsed(f"Folder [{last}]: ", zd.sprawdz_folder, zd.sprawdz_folder(last))
 
@@ -178,22 +187,27 @@ def interaktywnie():
     header("Podsumowanie")
     dw, dh = geo.size_km(plan.data_box)
     print(f"  Zasięg danych (wszystkie arkusze + 0,5 km): {dw:.1f} × {dh:.1f} km ({dw * dh:.0f} km²)")
-    z.uzyj_pobranych = plan.reuse_possible and ask_yn(
-        f"  Dane pobrane {plan.meta['date']} obejmują ten zasięg. Użyć ich zamiast pobierać od nowa?", True)
-    if not z.uzyj_pobranych and plan.need & OSM_KEYS:
-        print(f"  {zd.opis_osm(plan)}")
+    print(f"  Magazyn danych: {plan.magazyn.folder}")
+    if plan.need and plan.stan:
+        z.uzyj_pobranych = ask_yn(
+            f"  Magazyn ma dane dla {'całego' if plan.kompletne else 'części'} zasięgu (najstarsze z {plan.stan}). "
+            "Użyć ich" + ("" if plan.kompletne else " i pobrać tylko brakujące") + "?", True)
+        if not z.uzyj_pobranych:
+            plan = zd.przygotuj(z)
+    if plan.need:
+        print(f"  {zd.opis_danych(z, plan)}")
 
-    if plan.have_10k:
-        z.podklad_10k = ask_yn("  Podkład 1:10 000 jest już pobrany. Zrobić też wariant wydruków z tym podkładem?", True)
-    else:
-        print(f"  Podkład 1:10 000 (wygląd jak przy dużym przybliżeniu): {zd.opis_10k(plan)}")
-        z.podklad_10k = ask_yn("  Pobrać go i zrobić drugi wariant wydruków?", False)
+    print("  Podkład 1:10 000 (wygląd jak przy dużym przybliżeniu): "
+          + ("w magazynie" if plan.have_10k else f"do pobrania – {zd.opis_10k(plan)}"))
+    print("  " + ", ".join(f"{k} – {v}" for k, v in zd.PODKLADY.items()))
+    default = "oba" if plan.have_10k else "skala"
+    z.podklad = ask_parsed(f"  Podkład wydruków [{default}]: ", parse_podklad, default)
 
     if ask_yn("  Dodać legendę? (na arkuszu, razem ze skalą; przy zestawach osobna kartka)", False):
         print("  " + ", ".join(f"{k} – {v}" for k, v in zd.ROGI_LEGENDY.items()))
         z.legenda = ask_parsed("  Położenie legendy na arkuszu [lg]: ", parse_rog, "lg")
-    est = plan.czas_eksportu(z.podklad_10k)
-    print(f"  Wydruki: {plan.liczba_pdf(z.podklad_10k, z.legenda)} plików PDF")
+    est = plan.czas_eksportu(z.podklad)
+    print(f"  Wydruki: {plan.liczba_pdf(z.podklad, z.legenda)} plików PDF")
     print(f"  Rozdzielczość: 300 dpi – eksport ok. {est[300]} min; 600 dpi – ostrzejszy podkład, "
           f"pliki ok. {zd.SIZE_600}× większe, eksport ok. {est[600]} min.\n"
           "  Przy 600 dpi wariant wg skali dostaje dokładniejszą mapę GUGiK (inny wygląd niż przy 300 dpi).")
@@ -223,14 +237,21 @@ def argumenty():
                         "można podać kilka razy")
     p.add_argument("--warstwy", metavar="KLUCZE", help="warstwy oddzielone przecinkami (lista: --lista-warstw); "
                                                        "domyślnie jak przy ostatnim uruchomieniu albo domyślne")
-    p.add_argument("--podklad-10k", action="store_true", default=None,
-                   help="dodatkowy wariant wydruków z podkładem 1:10 000")
+    p.add_argument("--podklad", choices=tuple(zd.PODKLADY),
+                   help="podkład wydruków: " + ", ".join(f"{k} – {v}" for k, v in zd.PODKLADY.items()) +
+                        " (domyślnie skala)")
     p.add_argument("--dpi", type=int, choices=(300, 600), help="rozdzielczość wydruków (domyślnie 300)")
     p.add_argument("--legenda", nargs="?", const="lg", choices=tuple(zd.ROGI_LEGENDY),
                    help="legenda ze skalą na arkuszu, w podanym rogu: " +
                         ", ".join(f"{k} – {v}" for k, v in zd.ROGI_LEGENDY.items()) +
                         " (domyślnie lg); przy zestawach osobna kartka z legendą")
-    p.add_argument("--pobierz-od-nowa", action="store_true", help="nie używaj wcześniej pobranych danych")
+    p.add_argument("--pobierz-od-nowa", action="store_true",
+                   help="pobierz dane zasięgu od nowa zamiast brać je z magazynu")
+    p.add_argument("--magazyn", metavar="FOLDER", help="folder magazynu pobranych danych (zapamiętywany; "
+                                                       f"domyślnie {zd.domyslny_magazyn()})")
+    p.add_argument("--wyczysc-dane", nargs="?", const="", metavar="NAZWA",
+                   help="usuń z magazynu dane obszaru o podanej nazwie (z folderu --wyniki albo ostatnio "
+                        "używanego); bez nazwy – cały magazyn")
     p.add_argument("--lista-warstw", action="store_true", help="wypisz dostępne warstwy i zakończ")
     return p.parse_args()
 
@@ -241,7 +262,7 @@ def bez_pytan(args):
         with open(args.zadanie, encoding="utf-8") as f:
             d = json.load(f)
     for key, val in (("folder", args.wyniki), ("nazwa", args.nazwa), ("rog1", args.rog1), ("rog2", args.rog2),
-                     ("arkusze", args.arkusz), ("dpi", args.dpi), ("podklad_10k", args.podklad_10k),
+                     ("arkusze", args.arkusz), ("dpi", args.dpi), ("podklad", args.podklad),
                      ("legenda", args.legenda)):
         if val is not None:
             d[key] = val
@@ -266,13 +287,37 @@ def bez_pytan(args):
     zd.wykonaj(z, plan)
 
 
+def wyczysc_dane(args):
+    mag = magazyn.Magazyn(zd.folder_magazynu())
+    before = mag.rozmiar_mb()
+    if not args.wyczysc_dane:
+        magazyn.wyczysc(mag)
+        print(f"Usunięto cały magazyn {mag.folder} ({before:.0f} MB).")
+        return
+    folder = zd.sprawdz_folder(args.wyniki or zd.ostatni_folder())
+    meta = zd.wczytaj_meta(os.path.join(folder, geo.slugify(args.wyczysc_dane)))
+    if not meta:
+        sys.exit(f"Nie ma obszaru „{args.wyczysc_dane}” w {folder}.")
+    magazyn.wyczysc(mag, zd.zasieg_obszaru(meta))
+    print(f"Usunięto z magazynu dane obszaru {meta['name']}: {before - mag.rozmiar_mb():.0f} MB "
+          f"(zostało {mag.rozmiar_mb():.0f} MB).")
+
+
 def main():
     args = argumenty()
     if args.lista_warstw:
         for o in OPCJE:
             print(f"  {o.key:22s} {'[x]' if o.default else '[ ]'} {o.label}")
         return
-    if any(v not in (None, False) for k, v in vars(args).items() if k != "lista_warstw"):
+    if args.magazyn:
+        try:
+            print(f"Magazyn danych: {zd.ustaw_magazyn(args.magazyn)}")
+        except ValueError as e:
+            sys.exit(f"Błąd: {e}")
+    if args.wyczysc_dane is not None:
+        wyczysc_dane(args)
+        return
+    if any(v not in (None, False) for k, v in vars(args).items() if k not in ("lista_warstw", "magazyn")):
         bez_pytan(args)
     else:
         interaktywnie()

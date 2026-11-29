@@ -10,6 +10,7 @@ from qgis.core import (
     QgsSimpleMarkerSymbolLayer, QgsProperty, QgsSymbolLayer,
     QgsPalLayerSettings, QgsTextFormat, QgsTextBufferSettings, QgsVectorLayerSimpleLabeling,
     QgsReferencedRectangle, QgsRectangle, QgsUnitTypes, QgsDataSourceUri, QgsMergedFeatureRenderer,
+    QgsNullSymbolRenderer,
 )
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QColor, QFont, QPainter
@@ -187,7 +188,10 @@ def style_szlaki_osm(lyr):
         root.appendChild(QgsRuleBasedRenderer.Rule(symbol(QgsLineSymbol, halo, main),
                                                    filterExp=f"\"rodzaj\" = '{rodzaj}'", label=title))
     lyr.setRenderer(QgsRuleBasedRenderer(root))
-    labels(lyr, "\"nazwa\"", text_format(7, "#303030", italic=True), max_scale=DETAIL_SCALE)
+    s = labels(lyr, "\"nazwa\"", text_format(7, "#303030", italic=True), max_scale=DETAIL_SCALE)
+    # szlak jest zapisany odcinkami dróg; bez scalania nazwa powtarzałaby się na każdym odcinku
+    s.lineSettings().setMergeLines(True)
+    lyr.setLabeling(QgsVectorLayerSimpleLabeling(s))
 
 
 def style_szlaki_lp(lyr):
@@ -215,6 +219,17 @@ def style_drogi(lyr):
     lyr.setScaleBasedVisibility(True)
     lyr.setMinimumScale(DETAIL_SCALE)
     lyr.setMaximumScale(0)
+
+
+def style_ulice(lyr):
+    # same nazwy bez linii – ulice rysuje już podkład GUGiK
+    lyr.setRenderer(QgsNullSymbolRenderer())
+    s = labels(lyr, "\"name\"", text_format(4.5, "#555555", buffer=0.5))
+    # w OSM ulica składa się z wielu odcinków; bez scalania nazwa powtarzałaby się na każdym
+    s.lineSettings().setMergeLines(True)
+    # niższy priorytet niż domyślny: przy kolizji ustępują nazwom szlaków, wód i punktów
+    s.priority = 2
+    lyr.setLabeling(QgsVectorLayerSimpleLabeling(s))
 
 
 def style_wody(lyr):
@@ -246,19 +261,19 @@ def style_cieki(lyr):
 
 
 def style_baza(lyr):
-    lyr.setRenderer(QgsSingleSymbolRenderer(marker(name="square", size=3.2, color="21,101,192,255",
-                                                   outline_color="255,255,255,255", outline_width=0.4)))
+    lyr.setRenderer(QgsSingleSymbolRenderer(marker(name="square", size=1.6, color="21,101,192,255",
+                                                   outline_color="255,255,255,255", outline_width=0.24)))
     labels(lyr, "\"nazwa\"", text_format(7.5, "#0d47a1"), QgsPalLayerSettings.AroundPoint, DETAIL_SCALE)
 
 
 def style_zrodla(lyr):
     categorized(lyr, "rodzaj", [
-        ("woda pitna", "Woda pitna", marker(name="circle", size=3, color="0,119,204,255",
-                                            outline_color="255,255,255,255", outline_width=0.5)),
-        ("źródło", "Źródło", marker(name="circle", size=1.8, color="255,255,255,255",
-                                    outline_color="0,119,204,255", outline_width=0.45)),
-        ("studnia", "Studnia", marker(name="square", size=2.4, color="0,119,204,255",
-                                      outline_color="255,255,255,255", outline_width=0.4)),
+        ("woda pitna", "Woda pitna", marker(name="circle", size=1.5, color="0,119,204,255",
+                                            outline_color="255,255,255,255", outline_width=0.3)),
+        ("źródło", "Źródło", marker(name="circle", size=0.9, color="255,255,255,255",
+                                    outline_color="0,119,204,255", outline_width=0.27)),
+        ("studnia", "Studnia", marker(name="square", size=1.2, color="0,119,204,255",
+                                      outline_color="255,255,255,255", outline_width=0.24)),
     ])
     labels(lyr, "\"nazwa\"", text_format(7, "#005a9c", italic=True), QgsPalLayerSettings.AroundPoint, DETAIL_SCALE)
 
@@ -266,39 +281,39 @@ def style_zrodla(lyr):
 def style_biwaki(lyr):
     white = "255,255,255,255"
     categorized(lyr, "rodzaj", [
-        ("pole biwakowe", "Pole biwakowe", marker(name="triangle", size=3.4, color="46,125,50,255",
-                                                  outline_color=white, outline_width=0.4)),
-        ("schron", "Schron", marker(name="triangle", size=3.4, color=white, outline_color="46,125,50,255",
-                                    outline_width=0.6)),
-        ("wiata", "Wiata", marker(name="square", size=2.6, color="109,76,65,255", outline_color=white,
-                                  outline_width=0.4)),
-        ("miejsce na ognisko", "Miejsce na ognisko", marker(name="circle", size=2.2, color="230,81,0,255",
-                                                            outline_color=white, outline_width=0.4)),
-        ("miejsce odpoczynku", "Miejsce odpoczynku", marker(name="diamond", size=2.6, color="141,110,99,255",
-                                                            outline_color=white, outline_width=0.4)),
+        ("pole biwakowe", "Pole biwakowe", marker(name="triangle", size=1.7, color="46,125,50,255",
+                                                  outline_color=white, outline_width=0.24)),
+        ("schron", "Schron", marker(name="triangle", size=1.7, color=white, outline_color="46,125,50,255",
+                                    outline_width=0.36)),
+        ("wiata", "Wiata", marker(name="square", size=1.3, color="109,76,65,255", outline_color=white,
+                                  outline_width=0.24)),
+        ("miejsce na ognisko", "Miejsce na ognisko", marker(name="circle", size=1.1, color="230,81,0,255",
+                                                            outline_color=white, outline_width=0.24)),
+        ("miejsce odpoczynku", "Miejsce odpoczynku", marker(name="diamond", size=1.3, color="141,110,99,255",
+                                                            outline_color=white, outline_width=0.24)),
     ])
     labels(lyr, "\"nazwa\"", text_format(6.5, "#2e5d32", italic=True), QgsPalLayerSettings.AroundPoint, DETAIL_SCALE)
 
 
 def style_widokowe(lyr):
     categorized(lyr, "rodzaj", [
-        ("punkt widokowy", "Punkt widokowy", marker(name="star", size=3.6, color="106,27,154,255",
-                                                    outline_color="255,255,255,255", outline_width=0.3)),
-        ("wieża widokowa", "Wieża widokowa", marker(name="triangle", size=3.4, color="106,27,154,255",
-                                                    outline_color="255,255,255,255", outline_width=0.4)),
+        ("punkt widokowy", "Punkt widokowy", marker(name="star", size=1.8, color="106,27,154,255",
+                                                    outline_color="255,255,255,255", outline_width=0.18)),
+        ("wieża widokowa", "Wieża widokowa", marker(name="triangle", size=1.7, color="106,27,154,255",
+                                                    outline_color="255,255,255,255", outline_width=0.24)),
     ])
     labels(lyr, "\"nazwa\"", text_format(6.5, "#4a148c", italic=True), QgsPalLayerSettings.AroundPoint, DETAIL_SCALE)
 
 
 def style_stacje(lyr):
-    lyr.setRenderer(QgsSingleSymbolRenderer(marker(name="square", size=2.8, color="255,255,255,255",
-                                                   outline_color="0,0,0,255", outline_width=0.6)))
+    lyr.setRenderer(QgsSingleSymbolRenderer(marker(name="square", size=1.4, color="255,255,255,255",
+                                                   outline_color="0,0,0,255", outline_width=0.36)))
     labels(lyr, "\"nazwa\"", text_format(7, "#000000", bold=True), QgsPalLayerSettings.AroundPoint, DETAIL_SCALE)
 
 
 def style_sklepy(lyr):
-    lyr.setRenderer(QgsSingleSymbolRenderer(marker(name="diamond", size=2.4, color="239,108,0,255",
-                                                   outline_color="255,255,255,255", outline_width=0.3)))
+    lyr.setRenderer(QgsSingleSymbolRenderer(marker(name="diamond", size=1.2, color="239,108,0,255",
+                                                   outline_color="255,255,255,255", outline_width=0.18)))
 
 
 GATUNKI = [
@@ -340,6 +355,7 @@ LAYERS = [
      "Ochrona przyrody"),
     ("ochrona_natura2000", "Natura 2000 (GDOŚ)", lambda l: style_ochrona(l, "natura2000"), "Ochrona przyrody"),
     ("ochrona_ochk", "Obszary chronionego krajobrazu (GDOŚ)", lambda l: style_ochrona(l, "ochk"), "Ochrona przyrody"),
+    ("ulice_osm", "Nazwy ulic (OSM)", style_ulice, "Drogi i ścieżki"),
     ("drogi_lesne_osm", "Drogi leśne i ścieżki (OSM)", style_drogi, "Drogi i ścieżki"),
     ("drzewostany", "Gatunek panujący w lasach państwowych (BDL)", style_drzewostany, "Lasy"),
 ]
@@ -350,13 +366,15 @@ def gpkg_layers(gpkg):
     return {ds.GetLayer(i).GetName() for i in range(ds.GetLayerCount())} if ds else set()
 
 
-def zbuduj_projekt(qgz, gpkg, topo10k, cieniowanie, view_box, title):
+def zbuduj_projekt(qgz, gpkg, names, topo10k, cieniowanie, view_box, title):
+    """names: warstwy GeoPackage magazynu wybrane do projektu; magazyn zawiera też warstwy innych obszarów."""
     proj = QgsProject.instance()
     proj.clear()
     proj.setTitle(title)
     proj.setCrs(QgsCoordinateReferenceSystem("EPSG:2180"))
-    proj.writeEntryBool("Paths", "/Absolute", False)
-    present = gpkg_layers(gpkg)
+    # dane leżą w magazynie poza folderem obszaru – ścieżki względne psułyby się po przeniesieniu folderu
+    proj.writeEntryBool("Paths", "/Absolute", True)
+    present = gpkg_layers(gpkg) & names
     tree = proj.layerTreeRoot()
     groups = {}
 

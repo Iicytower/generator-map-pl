@@ -3,11 +3,11 @@ import datetime
 import json
 import math
 import os
-import shutil
+import sys
 from dataclasses import dataclass, field
 
 import geo
-import pobieranie
+import magazyn
 from warstwy import OPCJE, GDOS_LAYERS, OSM_KEYS
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -23,28 +23,63 @@ FORMATY_ARKUSZY = ("A3", "A2", "A1", "A0")
 FORMATY_ZESTAWOW = ("A4", "A3")
 # położenie legendy na pojedynczych arkuszach
 ROGI_LEGENDY = {"lg": "lewy górny róg", "pg": "prawy górny róg", "ld": "lewy dolny róg", "pd": "prawy dolny róg"}
+# podkład wydruków: wariant wg skali, z kopią 1:10 000 albo oba komplety
+PODKLADY = {"skala": "dobrany do skali wydruku", "10k": "1:10 000", "oba": "oba warianty"}
 DUZO_KARTEK = 40
 # względny czas eksportu i rozmiar PDF przy 600 dpi (pomiar: arkusz A3)
 EXPORT_TIME = {300: 1, 600: 2.5}
 SIZE_600 = "3–4"
 
 
-# --- ustawienia i folder wyników -----------------------------------------------------------------
+# --- ustawienia, folder wyników i magazyn danych ------------------------------------------------
 
-def ostatni_folder():
+def _ustawienia():
     try:
         with open(USTAWIENIA, encoding="utf-8") as f:
-            return json.load(f)["folder_wynikow"]
-    except (OSError, ValueError, KeyError):
-        return DOMYSLNY_FOLDER
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def _zapisz_ustawienie(key, value):
+    d = _ustawienia()
+    d[key] = value
+    try:
+        with open(USTAWIENIA, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+    except OSError:
+        pass  # folder programu może być tylko do odczytu – wtedy po prostu nie pamiętamy wyboru
+
+
+def ostatni_folder():
+    return _ustawienia().get("folder_wynikow") or DOMYSLNY_FOLDER
 
 
 def zapamietaj_folder(folder):
-    try:
-        with open(USTAWIENIA, "w", encoding="utf-8") as f:
-            json.dump({"folder_wynikow": folder}, f, ensure_ascii=False, indent=1)
-    except OSError:
-        pass  # folder programu może być tylko do odczytu – wtedy po prostu nie pamiętamy wyboru
+    _zapisz_ustawienie("folder_wynikow", folder)
+
+
+def domyslny_magazyn():
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    else:
+        # nie XDG_CACHE_HOME: we Flatpaku QGIS wskazuje on katalog wewnątrz piaskownicy (~/.var/app/…)
+        base = os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "generator-map-pl")
+
+
+def folder_magazynu():
+    return _ustawienia().get("magazyn") or domyslny_magazyn()
+
+
+def ustaw_magazyn(text):
+    if not text.strip():
+        raise ValueError("podaj folder magazynu danych")
+    path = os.path.abspath(os.path.expanduser(text.strip()))
+    if os.path.exists(path) and not os.path.isdir(path):
+        raise ValueError(f"{path} nie jest folderem")
+    _zapisz_ustawienie("magazyn", path)
+    return path
 
 
 def sprawdz_folder(text):
@@ -62,6 +97,13 @@ def wczytaj_meta(out_dir):
         return None
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def zasieg_obszaru(meta):
+    """Zasięg danych zapisanego obszaru w PL-1992 (starsze foldery mają tylko narożniki)."""
+    if meta.get("data_box"):
+        return tuple(meta["data_box"])
+    return geo.grow(geo.ll_box_to_2180(tuple(meta["p1"]), tuple(meta["p2"])), 500)
 
 
 def zapisane_obszary(folder):
@@ -83,10 +125,14 @@ class Zadanie:
     arkusze: list = field(default_factory=list)   # pojedyncze arkusze: "A3"…
     zestawy: list = field(default_factory=list)   # zestawy do sklejenia: (skala, "A4"/"A3")
     warstwy: set = field(default_factory=lambda: set(DOMYSLNE_WARSTWY))
-    podklad_10k: bool = False
+    podklad: str = "skala"    # klucz z PODKLADY
     dpi: int = 300
     uzyj_pobranych: bool = True
     legenda: str = None       # None albo róg z ROGI_LEGENDY
+
+    @property
+    def z_10k(self):
+        return self.podklad in ("10k", "oba")
 
     @property
     def slug(self):
@@ -99,7 +145,7 @@ class Zadanie:
     def do_slownika(self):
         return {"folder": self.folder, "nazwa": self.nazwa, "rog1": list(self.p1), "rog2": list(self.p2),
                 "arkusze": self.arkusze, "zestawy": [{"skala": s, "format": p} for s, p in self.zestawy],
-                "warstwy": sorted(self.warstwy), "podklad_10k": self.podklad_10k, "dpi": self.dpi,
+                "warstwy": sorted(self.warstwy), "podklad": self.podklad, "dpi": self.dpi,
                 "uzyj_pobranych": self.uzyj_pobranych, "legenda": self.legenda}
 
 
@@ -159,17 +205,16 @@ def zadanie_ze_slownika(d):
     if dpi not in EXPORT_TIME:
         raise ValueError("rozdzielczość musi wynosić 300 albo 600 dpi")
     legenda = d.get("legenda") or None
+    podklad = d.get("podklad") or "skala"
+    if podklad not in PODKLADY:
+        raise ValueError(f"nieznany podkład: {podklad} (dozwolone: {', '.join(PODKLADY)})")
     if legenda is not None and legenda not in ROGI_LEGENDY:
         raise ValueError(f"nieznane położenie legendy: {legenda} (dozwolone: {', '.join(ROGI_LEGENDY)})")
-    return Zadanie(folder, nazwa, p1, p2, arkusze, zestawy, warstwy, bool(d.get("podklad_10k", False)), dpi,
+    return Zadanie(folder, nazwa, p1, p2, arkusze, zestawy, warstwy, podklad, dpi,
                    bool(d.get("uzyj_pobranych", True)), legenda)
 
 
 # --- plan ----------------------------------------------------------------------------------------
-
-def covers(outer, inner):
-    return outer[0] <= inner[0] and outer[1] <= inner[1] and outer[2] >= inner[2] and outer[3] >= inner[3]
-
 
 def file_plan(slug, singles, sets):
     plan = [(f"{slug}_{s.paper}_1-{s.scale}", s) for s in singles]
@@ -186,20 +231,31 @@ class Plan:
     sets: list
     files: list               # (nazwa pliku bez rozszerzenia, Sheet)
     data_box: tuple
-    ll: tuple
-    need: set
+    need: set                 # opcje wymagające danych
     meta: dict
-    reuse_possible: bool      # zapisane dane obejmują zasięg i wszystkie warstwy
-    have_10k: bool            # zapisany podkład 1:10 000 obejmuje zasięg
+    magazyn: object
+    cells: set                # kwadraty magazynu pod zasięgiem danych
+    brak: set                 # kwadraty, w których brakuje danych którejś z wybranych warstw
+    brak_10k: int             # kwadraty bez podkładu 1:10 000
+    stan: str                 # data najstarszych danych z magazynu w zasięgu albo None
+    zapytania_osm: int
 
-    def liczba_pdf(self, with_10k, legenda=None):
+    @property
+    def kompletne(self):
+        return not self.brak
+
+    @property
+    def have_10k(self):
+        return self.brak_10k == 0
+
+    def liczba_pdf(self, podklad, legenda=None):
         # przy legendzie każdy zestaw dostaje dodatkową kartkę z legendą
-        return (len(self.files) + (len(self.sets) if legenda else 0)) * (2 if with_10k else 1)
+        return (len(self.files) + (len(self.sets) if legenda else 0)) * (2 if podklad == "oba" else 1)
 
-    def czas_eksportu(self, with_10k):
+    def czas_eksportu(self, podklad):
         a3_equiv = sum(geo.PAPER[s.paper][0] * geo.PAPER[s.paper][1] / (420 * 297) for _, s in self.files)
         # z testów: ok. 45 s na arkusz A3 w wariancie wg skali przy 300 dpi, drugi wariant podobnie
-        return {d: max(1, math.ceil(a3_equiv * 45 * EXPORT_TIME[d] * (2 if with_10k else 1) / 60))
+        return {d: max(1, math.ceil(a3_equiv * 45 * EXPORT_TIME[d] * (2 if podklad == "oba" else 1) / 60))
                 for d in EXPORT_TIME}
 
 
@@ -209,15 +265,14 @@ def przygotuj(z):
     sets = [geo.plan_tiles(paper, scale, box, i) for i, (scale, paper) in enumerate(z.zestawy, 1)]
     sheets = singles + [s for ts in sets for s in ts.sheets]
     data_box = geo.grow(geo.union([s.extent for s in sheets]), 500)
-    meta = wczytaj_meta(z.out_dir)
     need = z.warstwy & DATA_KEYS
-    gpkg = os.path.join(z.out_dir, "dane", "obszar.gpkg")
-    topo10k = os.path.join(z.out_dir, "dane", "topo_10k.tif")
-    reuse = bool(meta and os.path.exists(gpkg) and covers(meta["data_box"], data_box)
-                 and need <= set(meta["downloaded"]))
-    have_10k = bool(meta and meta.get("box_10k") and os.path.exists(topo10k) and covers(meta["box_10k"], data_box))
-    return Plan(box, singles, sets, file_plan(z.slug, singles, sets), data_box, geo.box_2180_to_ll(data_box),
-                need, meta, reuse, have_10k)
+    mag = magazyn.Magazyn(folder_magazynu())
+    cells = magazyn.komorki(data_box)
+    keys = magazyn.klucze(need)
+    brak = set(cells) if keys and not z.uzyj_pobranych else set().union(*(mag.brakujace(k, cells) for k in keys))
+    return Plan(box, singles, sets, file_plan(z.slug, singles, sets), data_box, need, wczytaj_meta(z.out_dir), mag,
+                cells, brak, len(mag.brakujace(magazyn.TOPO10K, cells)), mag.stan(keys, cells),
+                magazyn.liczba_zapytan_osm(mag, need, cells, not z.uzyj_pobranych))
 
 
 def orient_pl(o):
@@ -235,14 +290,26 @@ def opis_zestawu(ts):
 
 
 def opis_osm(plan):
-    dw, dh = geo.size_km(plan.data_box)
-    return (f"OpenStreetMap: {len(pobieranie.chunks(plan.ll))} zapytań do Overpass"
-            + (" – duży obszar, pobieranie może potrwać kilkanaście minut" if dw * dh > 5000 else ""))
+    return (f"OpenStreetMap: {plan.zapytania_osm} zapytań do Overpass"
+            + (" – pobieranie może potrwać kilkanaście minut" if plan.zapytania_osm > 3 else ""))
 
 
 def opis_10k(plan):
-    tiles, mb, minutes = pobieranie.szacuj_10k(plan.data_box)
+    tiles, mb, minutes = magazyn.szacuj_10k(plan.brak_10k)
     return f"ok. {tiles} kafli, {mb:.0f} MB, {max(1, math.ceil(minutes))} min pobierania"
+
+
+def opis_danych(z, plan):
+    if not plan.need:
+        return None
+    if not z.uzyj_pobranych:
+        text = f"zostaną pobrane od nowa ({len(plan.cells)} kwadratów)"
+    elif plan.kompletne:
+        return f"Dane: wszystkie są w magazynie (najstarsze z {plan.stan})"
+    else:
+        text = (f"do pobrania {len(plan.brak)} z {len(plan.cells)} kwadratów"
+                + (f", reszta z magazynu (najstarsze z {plan.stan})" if plan.stan else ""))
+    return f"Dane: {text}" + (f"; {opis_osm(plan)}" if plan.need & OSM_KEYS and plan.zapytania_osm else "")
 
 
 def opis(z, plan):
@@ -254,19 +321,21 @@ def opis(z, plan):
         if ts.rows * ts.cols > DUZO_KARTEK:
             lines.append("  ! To dużo kartek – rozważ mniejszą skalę albo większy format.")
     dw, dh = geo.size_km(plan.data_box)
-    lines.append(f"Zasięg danych (wszystkie arkusze + 0,5 km): {dw:.1f} × {dh:.1f} km ({dw * dh:.0f} km²)")
-    if z.uzyj_pobranych and plan.reuse_possible:
-        lines.append(f"Dane: zostaną użyte dane pobrane {plan.meta['date']}")
-    elif plan.need:
-        lines.append("Dane: zostaną pobrane" + (f"; {opis_osm(plan)}" if plan.need & OSM_KEYS else ""))
+    lines.append(f"Zasięg danych (wszystkie arkusze + 0,5 km): {dw:.1f} × {dh:.1f} km ({dw * dh:.0f} km²), "
+                 f"{len(plan.cells)} kwadratów magazynu po ok. {magazyn.CELL_KM:.0f} km")
+    lines.append(f"Magazyn danych: {plan.magazyn.folder}")
+    dane = opis_danych(z, plan)
+    if dane:
+        lines.append(dane)
+    lines.append(f"Podkład wydruków: {PODKLADY[z.podklad]}")
     if plan.have_10k:
-        lines.append("Podkład 1:10 000: już pobrany" + ("" if z.podklad_10k else " (niewybrany)"))
+        lines.append("Podkład 1:10 000: w magazynie" + ("" if z.z_10k else " (niewybrany)"))
     else:
-        lines.append(f"Podkład 1:10 000: {'do pobrania' if z.podklad_10k else 'niewybrany'} – {opis_10k(plan)}")
+        lines.append(f"Podkład 1:10 000: {'do pobrania' if z.z_10k else 'niewybrany'} – {opis_10k(plan)}")
     if z.legenda:
         lines.append(f"Legenda: {ROGI_LEGENDY[z.legenda]}" + (", przy zestawach osobna kartka" if plan.sets else ""))
-    lines.append(f"Wydruki: {plan.liczba_pdf(z.podklad_10k, z.legenda)} plików PDF, {z.dpi} dpi, "
-                 f"eksport ok. {plan.czas_eksportu(z.podklad_10k)[z.dpi]} min")
+    lines.append(f"Wydruki: {plan.liczba_pdf(z.podklad, z.legenda)} plików PDF, {z.dpi} dpi, "
+                 f"eksport ok. {plan.czas_eksportu(z.podklad)[z.dpi]} min")
     return lines
 
 
@@ -304,89 +373,55 @@ def uruchom_qgis():
     return app
 
 
+def zapisz_zadanie(z):
+    os.makedirs(z.out_dir, exist_ok=True)
+    with open(os.path.join(z.out_dir, "zadanie.json"), "w", encoding="utf-8") as f:
+        json.dump(z.do_slownika(), f, ensure_ascii=False, indent=1)
+
+
 def wykonaj(z, plan):
     header("Start")
     app = uruchom_qgis()  # noqa: F841 – aplikacja QGIS musi żyć do końca eksportu
     zapamietaj_folder(z.folder)
-    out_dir, slug, meta = z.out_dir, z.slug, plan.meta
-    data_box, ll, need = plan.data_box, plan.ll, plan.need
-    reuse = z.uzyj_pobranych and plan.reuse_possible
-    with_10k = z.podklad_10k
-    download_10k = with_10k and not plan.have_10k
-    meta_path = os.path.join(out_dir, "meta.json")
-    gpkg = os.path.join(out_dir, "dane", "obszar.gpkg")
-    topo10k = os.path.join(out_dir, "dane", "topo_10k.tif")
+    out_dir, slug, mag = z.out_dir, z.slug, plan.magazyn
     date = datetime.date.today().isoformat()
-    os.makedirs(os.path.join(out_dir, "dane"), exist_ok=True)
-    failed = []
-    if not reuse:
-        if meta:
-            # przerwane pobieranie zostawiłoby niepełny GeoPackage, który kolejne uruchomienie uznałoby za kompletny
-            meta["downloaded"] = []
-            with open(meta_path, "w", encoding="utf-8") as f:
-                json.dump(meta, f, ensure_ascii=False, indent=1)
-        header("Pobieranie danych")
-        raw = os.path.join(out_dir, "dane", "zrodla")
-        shutil.rmtree(raw, ignore_errors=True)
-        os.makedirs(raw)
-        if os.path.exists(gpkg):
-            os.remove(gpkg)
-        steps = [
-            ("formy ochrony przyrody (GDOŚ)", need & set(GDOS_LAYERS),
-             lambda k: pobieranie.pobierz_gdos(sorted(k), data_box, raw, gpkg)),
-            ("Lasy Państwowe (BDL)", need & BDL_KEYS, lambda k: pobieranie.pobierz_bdl(sorted(k), ll, raw, gpkg)),
-            ("OpenStreetMap", need & OSM_KEYS, lambda k: pobieranie.pobierz_osm(k, ll, raw, gpkg)),
-            ("gatunki drzew (BDL)", need & DRZEWOSTANY_KEYS,
-             lambda k: pobieranie.pobierz_drzewostany(ll, data_box, raw, gpkg)),
-        ]
-        for label, keys, fn in steps:
-            if not keys:
-                continue
-            print(f"  {label}")
-            try:
-                fn(keys)
-            except Exception as e:  # jedno niedostępne źródło nie powinno przerywać całej mapy
-                print(f"  ! Nie udało się pobrać: {label}: {e}")
-                failed.append(label)
-        downloaded = sorted(need - {k for lbl, ks, _ in steps if lbl in failed for k in ks})
-    else:
-        downloaded = meta["downloaded"]
-    if download_10k:
-        print("  podkład 1:10 000 (GUGiK)")
-        try:
-            pobieranie.pobierz_10k(data_box, topo10k)
-        except Exception as e:
-            print(f"  ! Nie udało się pobrać podkładu 1:10 000: {e}")
-            failed.append("podkład 1:10 000")
-            with_10k = False
+    zapisz_zadanie(z)
+    print(f"  Magazyn danych: {mag.folder}")
 
-    if download_10k and with_10k:
-        box_10k = data_box
-    else:
-        box_10k = meta.get("box_10k") if plan.have_10k else None
-    with open(meta_path, "w", encoding="utf-8") as f:
-        json.dump({"name": z.nazwa, "p1": z.p1, "p2": z.p2, "layers": sorted(z.warstwy), "downloaded": downloaded,
-                   "data_box": data_box if not reuse else meta["data_box"],
-                   "date": date if not reuse else meta["date"],
-                   "box_10k": box_10k},
-                  f, ensure_ascii=False, indent=1)
+    header("Dane")
+    keys = magazyn.klucze(plan.need)
+    if not z.uzyj_pobranych and keys:
+        print("  usuwanie z magazynu dotychczasowych danych tego zasięgu")
+        magazyn.wyczysc(mag, plan.data_box, keys)
+    failed = magazyn.pobierz(mag, plan.need, plan.data_box, z.z_10k, date)
+    with_10k = z.z_10k and not mag.brakujace(magazyn.TOPO10K, plan.cells)
+    with_scale = z.podklad != "10k"
+    if z.z_10k and not with_10k and not with_scale:
+        print("  Wydruki powstaną z podkładem dobranym do skali.")
+        with_scale = True
+    complete = {o for o in plan.need if not any(mag.brakujace(k, plan.cells) for k in magazyn.klucze({o}))}
+    stan = mag.stan(magazyn.klucze(complete), plan.cells) or date
+    with open(os.path.join(out_dir, "meta.json"), "w", encoding="utf-8") as f:
+        json.dump({"name": z.nazwa, "p1": z.p1, "p2": z.p2, "layers": sorted(z.warstwy),
+                   "data_box": plan.data_box, "date": stan}, f, ensure_ascii=False, indent=1)
 
     header("Projekt QGIS i wydruki")
     import projekt
     import wydruki
     qgz = os.path.join(out_dir, f"{slug}.qgz")
-    proj = projekt.zbuduj_projekt(qgz, gpkg, topo10k if with_10k else None, "cieniowanie" in z.warstwy, plan.box,
-                                  z.nazwa)
+    proj = projekt.zbuduj_projekt(qgz, mag.gpkg, magazyn.warstwy_gpkg(plan.need), mag.vrt if with_10k else None,
+                                  "cieniowanie" in z.warstwy, plan.box, z.nazwa)
     print(f"  Projekt: {qgz}")
     # wcześniejsze wydruki zostają; nadpisywane są tylko pliki o tej samej nazwie
-    os.makedirs(os.path.join(out_dir, "podglad"), exist_ok=True)
     done = wydruki.generuj(proj, plan.files, plan.sets if z.legenda else [], out_dir, slug, z.nazwa,
-                           attribution(set(downloaded) | ({"cieniowanie"} & z.warstwy), meta["date"] if reuse else date),
-                           "siatka" in z.warstwy, "siatka_geo" in z.warstwy, with_10k, z.dpi, z.legenda)
+                           attribution(complete | ({"cieniowanie"} & z.warstwy), stan),
+                           "siatka" in z.warstwy, "siatka_geo" in z.warstwy,
+                           [b for b, on in ((projekt.TOPO_NAME, with_scale), (projekt.TOPO10K_NAME, with_10k)) if on],
+                           z.dpi, z.legenda)
 
     header("Gotowe")
     print(f"  {len(done)} plików PDF w {os.path.join(out_dir, 'wydruki')}")
-    print(f"  Podglądy PNG: {os.path.join(out_dir, 'podglad')}")
     print("  Drukuj w rzeczywistym rozmiarze (100%), bez dopasowania do strony.")
     if failed:
-        print(f"  ! Nie pobrano: {', '.join(failed)} – tych warstw brakuje na mapach. Uruchom ponownie później.")
+        print(f"  ! Nie pobrano: {', '.join(failed)} – tych danych brakuje na mapach. Uruchom ponownie później, "
+              "program dobierze tylko brakujące.")

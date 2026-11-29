@@ -291,12 +291,10 @@ def build_layout(proj, sheet, name, area_name, basemap, attribution, grid, grid_
             corner = (m if legenda[0] == "l" else W - m, m if legenda[1] == "g" else H - m,
                       "left" if legenda[0] == "l" else "right", "top" if legenda[1] == "g" else "bottom")
             # w dolnych rogach nad paskiem z opisem źródeł
-            add_legend(layout, proj, mp, layers, sheet, mw, mh, corner, bottom_gap=7)
+            add_legend(layout, proj, mp, layers, sheet, mw, mh, corner, bottom_gap=3)
         else:
             add_scale(layout, mp, sheet.scale, mw, (W - m, H - m, "right", "bottom"))
-        att_w = min(mw - 8, 230)
-        add_box(layout, m + 2, H - m - 6, att_w, 4)
-        add_label(layout, attribution, m + 3, H - m - 5.8, att_w - 2, 3.6, text_format(5.5, color="#404040"))
+        add_label(layout, attribution, m, H - m + 0.8, mw, m - 1.2, text_format(5.5, color="#404040"))
         return layout
 
     # arkusz z kompletu: podziałka w rogu od zewnętrznej krawędzi, a od strony zakładki odsunięta poza nią
@@ -369,7 +367,7 @@ def build_legend_sheet(proj, ts, name, area_name, attribution):
     return layout
 
 
-def export(layout, pdf, png, dpi):
+def export(layout, pdf, dpi):
     os.makedirs(os.path.dirname(pdf), exist_ok=True)
     exporter = QgsLayoutExporter(layout)
     s = QgsLayoutExporter.PdfExportSettings()
@@ -379,10 +377,6 @@ def export(layout, pdf, png, dpi):
     if res != QgsLayoutExporter.Success:
         print(f"    ! eksport {pdf} nieudany: {res} {exporter.errorMessage()}", file=sys.stderr)
         return False
-    p = QgsLayoutExporter.ImageExportSettings()
-    p.dpi = 60
-    p.generateWorldFile = False
-    exporter.exportToImage(png, p)
     return True
 
 
@@ -393,33 +387,33 @@ VARIANTS = [
 ]
 
 
-def generuj(proj, plan, legend_sets, out_dir, slug, area_name, attribution, grid, grid_geo, with_10k, dpi, legenda):
-    """plan: lista (nazwa pliku bez rozszerzenia, Sheet); legend_sets: zestawy, które dostają kartkę z legendą.
+def generuj(proj, plan, legend_sets, out_dir, slug, area_name, attribution, grid, grid_geo, basemaps, dpi, legenda):
+    """plan: lista (nazwa pliku bez rozszerzenia, Sheet); legend_sets: zestawy, które dostają kartkę z legendą;
+    basemaps: podkłady, dla których powstają warianty wydruków.
     Zwraca listę zapisanych PDF."""
     lm = proj.layoutManager()
     for old in list(lm.printLayouts()):
         lm.removeLayout(old)
     jobs = []
     for folder, sfx, basemap in VARIANTS:
-        if basemap == TOPO10K_NAME and not with_10k:
+        if basemap not in basemaps:
             continue
         for fname, sheet in plan:
             name = fname.replace("_", " ") + (" – podkład 1:10 000" if sfx else "")
             layout = build_layout(proj, sheet, name, area_name, basemap, attribution, grid, grid_geo, legenda)
             lm.addLayout(layout)
             jobs.append((layout, os.path.join(out_dir, "wydruki", folder, f"{fname}{sfx}.pdf"),
-                         os.path.join(out_dir, "podglad", f"{fname}{sfx}.png"), sheet_dpi(sheet, basemap, dpi)))
+                         sheet_dpi(sheet, basemap, dpi)))
         for ts in legend_sets:
             fname = (f"{slug}_zestaw{ts.sheets[0].set_nr}_{ts.rows * ts.cols}x{ts.paper}_1-{ts.scale}_legenda")
             layout = build_legend_sheet(proj, ts, fname.replace("_", " ") + (" – podkład 1:10 000" if sfx else ""),
                                         area_name, attribution)
             lm.addLayout(layout)
-            jobs.append((layout, os.path.join(out_dir, "wydruki", folder, f"{fname}{sfx}.pdf"),
-                         os.path.join(out_dir, "podglad", f"{fname}{sfx}.png"), dpi))
+            jobs.append((layout, os.path.join(out_dir, "wydruki", folder, f"{fname}{sfx}.pdf"), dpi))
     proj.write()
     done = []
-    for i, (layout, pdf, png, d) in enumerate(jobs, 1):
+    for i, (layout, pdf, d) in enumerate(jobs, 1):
         print(f"    [{i}/{len(jobs)}] {os.path.relpath(pdf, out_dir)} ({d} dpi)")
-        if export(layout, pdf, png, d):
+        if export(layout, pdf, d):
             done.append(pdf)
     return done

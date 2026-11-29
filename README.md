@@ -17,7 +17,7 @@ Na mapach mogą się znaleźć:
 - źródła i punkty z wodą pitną,
 - parki narodowe, parki krajobrazowe, rezerwaty, Natura 2000 i obszary chronionego krajobrazu,
 - miejsca biwakowe, punkty widokowe, stacje kolejowe, sklepy,
-- drogi leśne i ścieżki,
+- drogi leśne i ścieżki, nazwy ulic (drobnym pismem, opcjonalnie),
 - panujący gatunek drzew w lasach państwowych (sosna, dąb, buk…), jako półprzezroczysty kolor,
 - siatka kilometrowa, siatka kartograficzna (południki i równoleżniki) i cieniowanie rzeźby terenu,
 - legenda nałożona na mapę, razem ze skalą.
@@ -34,7 +34,7 @@ Na mapach mogą się znaleźć:
 
    - **Linux (pakiety dystrybucji):** zainstaluj QGIS 3.x razem z modułem Pythona, np. w Debianie i Ubuntu pakiety `qgis` i `python3-qgis`. Jeśli są dostępne obie instalacje, program użyje tej z pakietów.
 2. **Połączenie z internetem.** Dane i podkłady mapowe są pobierane w trakcie pracy.
-3. **Wolne miejsce na dysku:** zwykle kilkadziesiąt do kilkuset MB. Przy podkładzie 1:10 000 i dużym obszarze może to być ponad 1 GB. Program pokazuje szacowany rozmiar, zanim cokolwiek pobierze.
+3. **Wolne miejsce na dysku:** zwykle kilkadziesiąt do kilkuset MB w magazynie danych (patrz *Magazyn pobranych danych*). Przy podkładzie 1:10 000 i dużym obszarze może to być ponad 1 GB. Program pokazuje szacowany rozmiar, zanim cokolwiek pobierze.
 4. **Czas:** przygotowanie kompletu map trwa od kilku minut do ponad godziny. Zależy to od wielkości obszaru, liczby kartek i wybranej rozdzielczości.
 
 Nie trzeba nic programować.
@@ -66,9 +66,10 @@ W oknie:
 
 1. **Obszar:** podaj nazwę i dwa przeciwległe rogi prostokąta. Rozwijana lista nazw pokazuje obszary wygenerowane wcześniej w folderze zapisu. Wybranie obszaru z listy wczytuje jego prostokąt i warstwy.
 2. **Pojedyncze arkusze i zestawy kartek:** zaznacz formaty arkuszy albo dodaj zestawy do sklejenia (skala i format kartek, potem **Dodaj**). Pod spodem od razu widać dobraną skalę albo liczbę kartek.
-3. **Warstwy i opcje:** zaznacz warstwy, wybierz rozdzielczość, podkład 1:10 000 i legendę (z rogiem arkusza, w którym ma się znaleźć).
-4. **Podsumowanie** pokazuje zasięg danych, liczbę plików PDF, szacowany czas eksportu oraz to, czy zostaną użyte wcześniej pobrane dane.
-5. Kliknij **Generuj mapy…**. Program zapyta, gdzie zapisać mapy, i zacznie pracę. Przebieg widać w panelu po prawej. Przycisk **Przerwij** zatrzymuje pracę.
+3. **Warstwy i opcje:** zaznacz warstwy, wybierz rozdzielczość, podkład (dobrany do skali, 1:10 000 albo oba) i legendę (z rogiem arkusza, w którym ma się znaleźć).
+4. **Magazyn danych:** folder, w którym program trzyma pobrane dane, zajmowane miejsce oraz przyciski **Wyczyść dane tego obszaru…** i **Wyczyść cały magazyn…**.
+5. **Podsumowanie** pokazuje zasięg danych, liczbę plików PDF, szacowany czas eksportu oraz to, ile danych trzeba dobrać do magazynu.
+6. Kliknij **Generuj mapy…**. Program zapyta, gdzie zapisać mapy, i zacznie pracę. Przebieg widać w panelu po prawej. Przycisk **Przerwij** zatrzymuje pracę.
 
 **Zapisz zadanie…** zapisuje wszystkie ustawienia w pliku JSON, a **Wczytaj zadanie…** je przywraca. Takiego pliku można też użyć w wersji bez pytań.
 
@@ -90,7 +91,7 @@ Odpowiadaj na pytania i każdą odpowiedź zatwierdzaj klawiszem Enter.
 - **Pojedyncze arkusze:** formaty A3, A2, A1, A0 w dowolnym połączeniu. Każdy arkusz pokazuje cały obszar, a skalę program dobiera sam.
 - **Zestawy do sklejenia:** podajesz skalę (na przykład `1:25 000`) i format kartek A4 lub A3. Program sam wylicza, ile kartek potrzeba. Kartki mają zakładkę 1 cm, oznaczoną kreskami na marginesie.
 - **Warstwy:** lista z numerami. Wpisanie numeru włącza albo wyłącza warstwę.
-- **Podkład 1:10 000:** opcjonalny drugi komplet map z bardzo szczegółowym podkładem, takim jak przy dużym przybliżeniu. Program podaje, ile danych trzeba będzie pobrać.
+- **Podkład:** `skala` – podkład GUGiK dobrany do skali wydruku, `10k` – bardzo szczegółowy podkład 1:10 000, taki jak przy dużym przybliżeniu, `oba` – dwa komplety map, po jednym z każdym podkładem. Przy podkładzie 1:10 000 program podaje, ile danych trzeba będzie pobrać.
 - **Rozdzielczość: 300 albo 600 dpi.** 600 dpi daje ostrzejszy podkład, ale pliki są 3–4 razy większe, a eksport trwa dłużej.
 - **Legenda:** czy ją dodać i w którym rogu arkusza (`lg` – lewy górny, `pg` – prawy górny, `ld` – lewy dolny, `pd` – prawy dolny).
 
@@ -130,10 +131,12 @@ Z argumentami (na Windowsie `mapa.bat` zamiast `./mapa.sh`):
 | `--zestaw SKALA [FORMAT]` | zestaw do sklejenia, np. `--zestaw 1:25000 A3`; format A4 albo A3, domyślnie A3; można podać kilka razy |
 | `--warstwy KLUCZE` | warstwy oddzielone przecinkami; domyślnie takie jak przy ostatnim generowaniu obszaru albo domyślne |
 | `--lista-warstw` | wypisuje klucze warstw i kończy pracę |
-| `--podklad-10k` | dodatkowy wariant wydruków z podkładem 1:10 000 |
+| `--podklad skala\|10k\|oba` | podkład wydruków: dobrany do skali, 1:10 000 albo oba warianty; domyślnie `skala` |
 | `--dpi 300` albo `--dpi 600` | rozdzielczość wydruków, domyślnie 300 |
 | `--legenda [RÓG]` | legenda ze skalą na mapie, w rogu `lg`, `pg`, `ld` albo `pd` (domyślnie `lg`); przy zestawach osobna kartka z legendą |
-| `--pobierz-od-nowa` | pobiera dane od nowa, nawet jeśli są już pobrane |
+| `--pobierz-od-nowa` | pobiera dane zasięgu od nowa, zamiast brać je z magazynu |
+| `--magazyn FOLDER` | folder magazynu pobranych danych; program go zapamiętuje |
+| `--wyczysc-dane [NAZWA]` | usuwa z magazynu dane obszaru o podanej nazwie (z folderu `--wyniki` albo ostatnio używanego); bez nazwy usuwa cały magazyn |
 
 Przykładowy plik zadania:
 
@@ -146,7 +149,7 @@ Przykładowy plik zadania:
  "arkusze": ["A1"],
  "zestawy": [{"skala": "1:25000", "format": "A3"}],
  "warstwy": ["parki_narodowe", "rezerwaty", "szlaki", "wody", "drzewostany", "siatka_geo"],
- "podklad_10k": false,
+ "podklad": "skala",
  "dpi": 300,
  "uzyj_pobranych": true,
  "legenda": "pg"
@@ -161,14 +164,26 @@ Wszystko trafia do podfolderu `<nazwa-obszaru>/` w folderze wybranym przed gener
 
 | Folder lub plik | Zawartość |
 |---|---|
-| `wydruki/podklad_wg_skali/` | **Mapy do druku (PDF)** z podkładem GUGiK dobranym do skali |
+| `wydruki/podklad_wg_skali/` | **Mapy do druku (PDF)** z podkładem GUGiK dobranym do skali, jeśli go wybrano |
 | `wydruki/podklad_10k/` | **Mapy do druku (PDF)** z podkładem 1:10 000, jeśli go wybrano |
-| `podglad/` | Małe podglądy map (PNG) do szybkiego obejrzenia |
-| `<nazwa-obszaru>.qgz` | Projekt do otwarcia w QGIS (Projekt → Otwórz), żeby przeglądać mapę na ekranie |
-| `dane/` | Pobrane dane, wykorzystywane przy ponownym uruchomieniu |
-| `zadanie.json` | Ustawienia ostatniego generowania z okna programu |
+| `<nazwa-obszaru>.qgz` | Projekt do otwarcia w QGIS (Projekt → Otwórz), żeby przeglądać mapę na ekranie; korzysta z danych w magazynie |
+| `meta.json` | Prostokąt, warstwy i data danych obszaru – z niego korzysta lista obszarów w oknie |
+| `zadanie.json` | Ustawienia ostatniego generowania; można je wczytać przyciskiem **Wczytaj zadanie…** w oknie albo `--zadanie` |
 
-Gdy ponownie wygenerujesz obszar o tej samej nazwie w tym samym folderze, program może użyć już pobranych danych. Wcześniejsze wydruki zostają, a nadpisywane są tylko pliki o tej samej nazwie.
+Wcześniejsze wydruki zostają, a nadpisywane są tylko pliki o tej samej nazwie. Obszary wygenerowane starszą wersją programu mają jeszcze foldery `dane/` i `podglad/`. Ich projekt `.qgz` korzysta z `dane/` do czasu ponownego wygenerowania obszaru – potem oba foldery można usunąć.
+
+## Magazyn pobranych danych
+
+Pobrane dane nie trafiają do folderu obszaru, tylko do wspólnego magazynu: na Linuksie `~/.cache/generator-map-pl`, na Windowsie `%LOCALAPPDATA%\generator-map-pl`. Folder można zmienić w oknie (sekcja **Magazyn danych**) albo argumentem `--magazyn`; program zapamiętuje wybór w `ustawienia.json`.
+
+Magazyn to jedna mapa całej Polski podzielona na kwadraty ok. 11 × 11 km. Program pamięta dla każdej warstwy, które kwadraty już pobrał i kiedy, więc przy kolejnym obszarze – sąsiednim albo nachodzącym na wcześniejszy – pobiera tylko brakujące kwadraty. Podkład 1:10 000 jest zapisywany w kaflach po jednym na kwadrat.
+
+Czyszczenie:
+
+- **Wyczyść dane tego obszaru…** (albo `--wyczysc-dane NAZWA`) usuwa kwadraty pod obszarem i obiekty leżące w całości w nich; obiekty wychodzące poza te kwadraty (np. duże obszary Natura 2000) zostają. Dotyczy to też innych obszarów w tym miejscu – przy następnym generowaniu program pobierze te kwadraty ponownie.
+- **Wyczyść cały magazyn…** (albo `--wyczysc-dane` bez nazwy) usuwa wszystkie pobrane dane.
+
+Wydruki PDF zostają. Projekty `.qgz` otworzą się bez usuniętych danych, dopóki obszar nie zostanie wygenerowany ponownie.
 
 ## Drukowanie
 
@@ -178,7 +193,7 @@ Drukuj w **rzeczywistym rozmiarze (100%)** i wyłącz opcję „dopasuj do stron
 
 - **„Nie znaleziono QGIS 3.x”** – zainstaluj QGIS według sekcji *Wymagania*. Na Windowsie QGIS zainstalowany w nietypowym miejscu wskaż zmienną `QGIS_ROOT`, np. w wierszu poleceń: `set QGIS_ROOT=D:\QGIS 3.44.15`, a potem uruchom `mapa.bat` albo `mapa-gui.bat` z tego samego okna.
 - **„Permission denied” na Linuksie** (zdarza się przy pobraniu kodu jako ZIP zamiast paczki z Releases) – nadaj plikom prawo wykonania: `chmod +x mapa.sh mapa-gui.sh generator/qgis-python.sh`.
-- **Brakuje niektórych warstw na mapie** – któreś ze źródeł danych mogło być chwilowo niedostępne. Program wypisuje to na końcu pracy. Uruchom go ponownie później z opcją pobrania danych od nowa.
+- **Brakuje niektórych warstw na mapie** – któreś ze źródeł danych mogło być chwilowo niedostępne. Program wypisuje to na końcu pracy. Uruchom go ponownie później – dobierze tylko brakujące kwadraty.
 
 ## Źródła danych
 

@@ -27,6 +27,7 @@ OPCJE = [
     Opcja("wody", "Wody", "Cieki, rowy, jeziora i stawy (OSM)", True),
     Opcja("zrodla", "Wody", "Źródła i punkty z wodą pitną (OSM)", True),
     Opcja("drogi_lesne", "Drogi", "Drogi leśne i ścieżki (OSM, widoczne od 1:55 000)", True),
+    Opcja("ulice", "Drogi", "Nazwy ulic (OSM, drobnym pismem)", False),
     Opcja("drzewostany", "Lasy", "Gatunki drzew – panujący gatunek w lasach państwowych (Lasy Państwowe)", False),
     Opcja("siatka", "Dodatki", "Siatka kilometrowa PL-1992 z opisami (na wydrukach)", False),
     Opcja("siatka_geo", "Dodatki", "Siatka kartograficzna: południki i równoleżniki z opisami (na wydrukach)", False),
@@ -42,5 +43,5 @@ GDOS_LAYERS = {
 }
 
 # Opcje wymagające danych z OSM (Overpass)
-OSM_KEYS = {"szlaki", "biwaki", "widokowe", "stacje", "sklepy", "wody", "zrodla", "drogi_lesne"}
+OSM_KEYS = {"szlaki", "biwaki", "widokowe", "stacje", "sklepy", "wody", "zrodla", "drogi_lesne", "ulice"}
 POI_KEYS = ["biwaki", "widokowe", "stacje", "sklepy", "zrodla"]

@@ -17,6 +17,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 import geo
+import magazyn
 import zadanie as zd
 from warstwy import OPCJE
 
@@ -67,8 +68,9 @@ class Okno(QWidget):
         f.addRow("Pierwszy narożnik:", self.rog1)
         f.addRow("Drugi narożnik:", self.rog2)
         f.addRow("", self.info_obszar)
-        hint = QLabel("Folder obszaru (wydruki, podglądy, dane) powstanie w folderze zapisu. Współrzędne najprościej "
-                      "skopiować z Google Maps: prawy przycisk myszy na mapie, kliknięcie współrzędnych.")
+        hint = QLabel("Folder obszaru (wydruki, projekt QGIS, zadanie) powstanie w folderze zapisu; pobrane dane "
+                      "trafiają do magazynu danych (niżej). Współrzędne najprościej skopiować z Google Maps: prawy "
+                      "przycisk myszy na mapie, kliknięcie współrzędnych.")
         hint.setWordWrap(True)
         f.addRow(hint)
 
@@ -128,14 +130,18 @@ class Okno(QWidget):
         QVBoxLayout(box_warstwy).addWidget(self.warstwy)
 
         # --- opcje
-        self.uzyj = QCheckBox("Użyj wcześniej pobranych danych, jeśli obejmują obszar i wybrane warstwy")
+        self.uzyj = QCheckBox("Użyj danych z magazynu (pobierz tylko brakujące kwadraty)")
         self.uzyj.setChecked(True)
-        self.k10 = QCheckBox("Drugi wariant wydruków z podkładem 1:10 000 (wygląd jak przy dużym przybliżeniu)")
+        self.podklad = QComboBox()
+        for key, label in (("skala", "dobrany do skali wydruku"),
+                           ("10k", "1:10 000 (wygląd jak przy dużym przybliżeniu)"),
+                           ("oba", "oba warianty (dwa komplety wydruków)")):
+            self.podklad.addItem(label, key)
+        self.podklad.currentIndexChanged.connect(self.odswiez)
         self.dpi = QComboBox()
         self.dpi.addItem("300 dpi", 300)
         self.dpi.addItem(f"600 dpi – ostrzejszy podkład, pliki ok. {zd.SIZE_600}× większe", 600)
-        for w in (self.uzyj, self.k10):
-            w.toggled.connect(self.odswiez)
+        self.uzyj.toggled.connect(self.odswiez)
         self.dpi.currentIndexChanged.connect(self.odswiez)
         self.legenda = QCheckBox("Legenda na mapie, w niej skala; przy zestawach osobna kartka z legendą")
         self.rog_legendy = QComboBox()
@@ -147,10 +153,38 @@ class Okno(QWidget):
         box_opcje = QGroupBox("Opcje")
         f = QFormLayout(box_opcje)
         f.addRow(self.uzyj)
-        f.addRow(self.k10)
+        f.addRow("Podkład:", self.podklad)
         f.addRow("Rozdzielczość:", self.dpi)
         f.addRow(self.legenda)
         f.addRow("Położenie legendy na arkuszu:", self.rog_legendy)
+
+        # --- magazyn danych
+        self.magazyn = QLineEdit(zd.folder_magazynu())
+        self.magazyn.editingFinished.connect(self.zmien_magazyn)
+        btn_magazyn = QPushButton("Wybierz…")
+        btn_magazyn.clicked.connect(self.wybierz_magazyn)
+        row_mag = QHBoxLayout()
+        row_mag.addWidget(self.magazyn)
+        row_mag.addWidget(btn_magazyn)
+        self.info_magazyn = QLabel()
+        btn_czysc_obszar = QPushButton("Wyczyść dane tego obszaru…")
+        btn_czysc_obszar.clicked.connect(self.wyczysc_obszar)
+        btn_czysc_wszystko = QPushButton("Wyczyść cały magazyn…")
+        btn_czysc_wszystko.clicked.connect(self.wyczysc_wszystko)
+        row_czysc = QHBoxLayout()
+        row_czysc.addWidget(self.info_magazyn)
+        row_czysc.addStretch()
+        row_czysc.addWidget(btn_czysc_obszar)
+        row_czysc.addWidget(btn_czysc_wszystko)
+        box_mag = QGroupBox("Magazyn danych (wspólny dla wszystkich obszarów)")
+        f = QFormLayout(box_mag)
+        f.addRow("Folder:", row_mag)
+        f.addRow(row_czysc)
+        hint = QLabel(f"Dane są zapisywane w kwadratach ok. {magazyn.CELL_KM:.0f} × {magazyn.CELL_KM:.0f} km; kolejne "
+                      "obszary pobierają tylko brakujące. Projekty QGIS korzystają z magazynu – po wyczyszczeniu "
+                      "danych otworzą się bez nich do czasu ponownego generowania. Wydruki PDF zostają.")
+        hint.setWordWrap(True)
+        f.addRow(hint)
 
         self.podsumowanie = QLabel()
         self.podsumowanie.setWordWrap(True)
@@ -160,7 +194,7 @@ class Okno(QWidget):
 
         form = QWidget()
         v = QVBoxLayout(form)
-        for w in (box_obszar, box_ark, box_zes, box_warstwy, box_opcje, box_pods):
+        for w in (box_obszar, box_ark, box_zes, box_warstwy, box_opcje, box_mag, box_pods):
             v.addWidget(w)
         v.addStretch()
         scroll = QScrollArea()
@@ -212,6 +246,7 @@ class Okno(QWidget):
         self.form = form
         self.resize(1200, 820)
         self.wczytaj_liste_obszarow()
+        self.odswiez_magazyn()
         self.odswiez()
 
     # --- formularz ------------------------------------------------------------------------------
@@ -226,7 +261,7 @@ class Okno(QWidget):
             "rog1": self.rog1.text(), "rog2": self.rog2.text(),
             "arkusze": [p for p, cb in self.arkusze.items() if cb.isChecked()],
             "zestawy": [self.zestawy.item(i).data(ROLE) for i in range(self.zestawy.count())],
-            "warstwy": keys, "podklad_10k": self.k10.isChecked(), "dpi": self.dpi.currentData(),
+            "warstwy": keys, "podklad": self.podklad.currentData(), "dpi": self.dpi.currentData(),
             "uzyj_pobranych": self.uzyj.isChecked(),
             "legenda": self.rog_legendy.currentData() if self.legenda.isChecked() else None,
         }
@@ -250,9 +285,10 @@ class Okno(QWidget):
                 self.dodaj_pozycje(int(geo.parse_scale(str(z["skala"]))), str(z.get("format") or "A3").upper())
         if d.get("warstwy") is not None:
             self.ustaw_warstwy(set(d["warstwy"]))
-        for key, w in (("podklad_10k", self.k10), ("uzyj_pobranych", self.uzyj)):
-            if key in d:
-                w.setChecked(bool(d[key]))
+        if "uzyj_pobranych" in d:
+            self.uzyj.setChecked(bool(d["uzyj_pobranych"]))
+        if d.get("podklad"):
+            self.podklad.setCurrentIndex(max(0, self.podklad.findData(d["podklad"])))
         if d.get("dpi"):
             self.dpi.setCurrentIndex(max(0, self.dpi.findData(int(d["dpi"]))))
         if "legenda" in d:
@@ -354,6 +390,71 @@ class Okno(QWidget):
         except ValueError as e:
             self.podsumowanie.setText(f"Do uzupełnienia: {e}.")
 
+    # --- magazyn danych -------------------------------------------------------------------------
+
+    def zmien_magazyn(self):
+        try:
+            path = zd.ustaw_magazyn(self.magazyn.text())
+        except ValueError as e:
+            QMessageBox.warning(self, "Magazyn danych", f"{str(e).capitalize()}.")
+            self.magazyn.setText(zd.folder_magazynu())
+            return
+        self.magazyn.setText(path)
+        self.odswiez_magazyn()
+        self.odswiez()
+
+    def wybierz_magazyn(self):
+        folder = QFileDialog.getExistingDirectory(self, "Magazyn danych", self.magazyn.text())
+        if folder:
+            self.magazyn.setText(folder)
+            self.zmien_magazyn()
+
+    def odswiez_magazyn(self):
+        mag = magazyn.Magazyn(zd.folder_magazynu())
+        self.info_magazyn.setText(f"Zajęte: {mag.rozmiar_mb():.0f} MB" if os.path.isdir(mag.folder) else "Pusty")
+
+    def zasieg_formularza(self):
+        try:
+            return zd.przygotuj(zd.zadanie_ze_slownika(self.slownik())).data_box
+        except ValueError:
+            pass
+        try:
+            return geo.grow(geo.ll_box_to_2180(geo.parse_point(self.rog1.text()), geo.parse_point(self.rog2.text())),
+                            500)
+        except ValueError:
+            return None
+
+    def wyczysc_obszar(self):
+        box = self.zasieg_formularza()
+        if box is None:
+            QMessageBox.warning(self, "Wyczyść dane obszaru", "Podaj narożniki obszaru albo wybierz zapisany obszar.")
+            return
+        answer = QMessageBox.question(
+            self, "Wyczyść dane obszaru",
+            f"Usunąć z magazynu dane pod obszarem „{self.nazwa.currentText() or 'bez nazwy'}”?\n\n"
+            f"Usuwane są całe kwadraty (ok. {magazyn.CELL_KM:.0f} km) pod obszarem; obiekty wychodzące poza nie zostają. "
+            "Inne obszary w tym miejscu też stracą te dane do czasu ponownego generowania. Wydruki PDF zostają.")
+        if answer == QMessageBox.StandardButton.Yes:
+            self.czysc(box)
+
+    def wyczysc_wszystko(self):
+        mag = magazyn.Magazyn(zd.folder_magazynu())
+        answer = QMessageBox.question(
+            self, "Wyczyść cały magazyn",
+            f"Usunąć wszystkie pobrane dane ({mag.rozmiar_mb():.0f} MB) z {mag.folder}?\n\n"
+            "Projekty QGIS wszystkich obszarów otworzą się bez nich do czasu ponownego generowania. "
+            "Wydruki PDF zostają.")
+        if answer == QMessageBox.StandardButton.Yes:
+            self.czysc(None)
+
+    def czysc(self, box):
+        try:
+            magazyn.wyczysc(magazyn.Magazyn(zd.folder_magazynu()), box)
+        except (OSError, RuntimeError) as e:
+            QMessageBox.warning(self, "Magazyn danych", f"Nie udało się wyczyścić magazynu: {e}")
+        self.odswiez_magazyn()
+        self.odswiez()
+
     # --- pliki zadań ----------------------------------------------------------------------------
 
     def zadanie(self):
@@ -405,6 +506,11 @@ class Okno(QWidget):
         self.wczytaj_liste_obszarow()
         z = self.zadanie()
         if not z:
+            return
+        try:
+            zd.ustaw_magazyn(self.magazyn.text())
+        except ValueError as e:
+            QMessageBox.warning(self, "Magazyn danych", f"{str(e).capitalize()}.")
             return
         os.makedirs(z.out_dir, exist_ok=True)
         path = os.path.join(z.out_dir, "zadanie.json")
@@ -458,6 +564,8 @@ class Okno(QWidget):
         elif code:
             self.dopisz(f"\n[Zakończono z błędem, kod {code}]\n")
         self.zajety(False)
+        self.odswiez_magazyn()
+        self.odswiez()
 
     def blad_procesu(self, error):
         if error == QProcess.ProcessError.FailedToStart:
