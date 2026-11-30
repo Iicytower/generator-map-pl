@@ -13,7 +13,7 @@ from qgis.core import (
 )
 from qgis.PyQt.QtCore import QSize
 from qgis.PyQt.QtCore import Qt, QPointF
-from qgis.PyQt.QtGui import QColor, QFont, QPolygonF
+from qgis.PyQt.QtGui import QColor, QFont, QFontMetricsF, QPolygonF
 
 from geo import (LEGENDA_KARTKA, LEGENDA_KARTKA_MARGIN, LEGENDA_KARTKA_PAPER, PAPER, TILE_OVERLAP, fmt_scale,
                  scalebar_segment)
@@ -58,6 +58,15 @@ def map_layers(proj, basemap):
         elif node.isVisible():
             layers.append(lyr)
     return layers
+
+
+def fit_size(text, width, size, smallest=3.5):
+    """Wielkość pisma [pt] nie większa niż size, przy której jednowierszowy tekst mieści się w width [mm]."""
+    f = font(size)
+    f.setPixelSize(100)
+    # szerokość przy piśmie o wysokości 100 px przeliczona na mm dla wielkości 1 pt (1 pt = 0,3528 mm)
+    per_pt = QFontMetricsF(f).horizontalAdvance(text) / 100 * 0.3528
+    return max(smallest, min(size, width / per_pt * 0.97)) if per_pt else size
 
 
 def add_label(layout, text, x, y, w, h, fmt, valign=Qt.AlignTop):
@@ -304,7 +313,8 @@ def build_layout(proj, sheet, name, area_name, basemap, attribution, grid, grid_
             add_legend(layout, proj, mp, layers, sheet, mw, mh, corner, bottom_gap=3)
         else:
             add_scale(layout, mp, sheet.scale, mw, (W - m, H - m, "right", "bottom"))
-        add_label(layout, attribution, m, H - m + 0.8, mw, m - 1.2, text_format(5.5, color="#404040"))
+        add_label(layout, attribution, m, H - m + 0.8, mw, m - 1.2,
+                  text_format(fit_size(attribution, mw, 5.5), color="#404040"))
         return layout
 
     # arkusz z kompletu: podziałka w rogu od zewnętrznej krawędzi, a od strony zakładki odsunięta poza nią
@@ -320,7 +330,8 @@ def build_layout(proj, sheet, name, area_name, basemap, attribution, grid, grid_
               + ("zakładka 1 cm, granica oznaczona kreskami" if small else
                  "zakładka 1 cm z sąsiednimi arkuszami, granica zakładki oznaczona kreskami na marginesie"))
     add_label(layout, header, m, 2.5, mw, 6, text_format(6.5 if small else 8, color="#303030"))
-    add_label(layout, attribution, m, H - m + 2, mw, m - 2.5, text_format(4.5 if small else 6, color="#505050"))
+    add_label(layout, attribution, m, H - m + 2, mw, m - 2.5,
+              text_format(fit_size(attribution, mw, 4.5 if small else 6), color="#505050"))
 
     ov = TILE_OVERLAP
     xs = ([m + ov] if sheet.col > 0 else []) + ([W - m - ov] if sheet.col < sheet.cols - 1 else [])
@@ -382,7 +393,7 @@ def build_legend_page(proj, name, title, extent, scale, attribution, paper=LEGEN
     mp.setScale(scale)
     layout.addLayoutItem(mp)
     add_scale_items(layout, mp, scale, mw, m, H - m - sh - 6)
-    add_label(layout, attribution, m, H - m - 5, mw, 4, text_format(6, color="#505050"))
+    add_label(layout, attribution, m, H - m - 5, mw, 4, text_format(fit_size(attribution, mw, 6), color="#505050"))
     return layout
 
 
@@ -441,7 +452,8 @@ def generuj(proj, plan, sets, out_dir, slug, area_name, grid, grid_geo, basemaps
     """plan: lista (nazwa pliku bez rozszerzenia, Sheet); sets: zestawy kartek; basemaps: lista (Podklad, opis
     źródeł na marginesie) – każdy to wariant wydruków; legenda: None, róg arkusza albo LEGENDA_KARTKA;
     czarno_biale: tylko do siatki kartograficznej i nazw plików – warstwy projektu są już w skali szarości.
-    Przy legendzie na osobnej kartce każdy arkusz i każdy zestaw to jeden PDF z kartką legendy na końcu.
+    Każdy zestaw to jeden wielostronicowy PDF z kartką legendy na końcu (jeśli wybrano legendę); przy legendzie
+    na osobnej kartce pojedynczy arkusz to PDF z kartką legendy jako drugą stroną.
     Zwraca listę zapisanych PDF."""
     lm = proj.layoutManager()
     for old in list(lm.printLayouts()):
@@ -477,7 +489,7 @@ def generuj(proj, plan, sets, out_dir, slug, area_name, grid, grid_geo, basemaps
         for fname, sheet in plan:
             if not pasuje(basemap, sheet.scale):
                 continue
-            if sheet.kind == "tile" and kartka:
+            if sheet.kind == "tile":
                 continue  # cały zestaw trafia niżej do jednego PDF
             layouts = [page(fname, sheet)]
             if kartka:
@@ -490,15 +502,14 @@ def generuj(proj, plan, sets, out_dir, slug, area_name, grid, grid_geo, basemaps
             fname = set_fname(slug, ts)
             if not pasuje(basemap, ts.scale):
                 continue
+            # wszystkie kartki zestawu w jednym wielostronicowym PDF, legenda (jeśli jest) na ostatniej stronie
+            layouts = [page(f, s) for f, s in plan if s.kind == "tile" and s.set_nr == ts.sheets[0].set_nr]
             if kartka:
-                layouts = [page(f, s) for f, s in plan if s.kind == "tile" and s.set_nr == ts.sheets[0].set_nr]
                 layouts.append(add(build_legend_page(proj, title(fname) + " – legenda", set_title(area_name, ts),
                                                      ts.coverage, ts.scale, attribution)))
-                jobs.append((layouts, path(fname), sheet_dpi(ts.sheets[0], basemap, dpi)))
             elif legenda:
-                fname += "_legenda"
-                jobs.append(([add(build_legend_sheet(proj, ts, title(fname), area_name, attribution))], path(fname),
-                             dpi))
+                layouts.append(add(build_legend_sheet(proj, ts, title(fname) + " – legenda", area_name, attribution)))
+            jobs.append((layouts, path(fname), sheet_dpi(ts.sheets[0], basemap, dpi)))
     proj.write()
     done = []
     for i, (layouts, pdf, d) in enumerate(jobs, 1):

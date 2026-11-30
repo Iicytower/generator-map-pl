@@ -55,7 +55,9 @@ WARSTWY = {f"gdos:{k}": [f"ochrona_{k}"] for k in GDOS_LAYERS}
 WARSTWY.update({f"bdl:{k}": [v[1]] for k, v in pobieranie.BDL.items()})
 WARSTWY["bdl:drzewostany"] = ["drzewostany"]
 WARSTWY.update({"osm:szlaki": ["szlaki_osm"], "osm:drogi_lesne": ["drogi_lesne_osm"],
-                "osm:ulice": ["ulice_osm"],
+                "osm:ulice": ["ulice_osm"], "osm:drogi": ["drogi_osm"], "osm:pokrycie": ["pokrycie_osm"],
+                "osm:budynki": ["budynki_osm"],
+                "nmt:poziomice": ["poziomice"],
                 "osm:wody": ["cieki_osm", "wody_osm"]})
 WARSTWY.update({f"osm:{k}": [f"poi_{k}"] for k in POI_KEYS})
 
@@ -81,6 +83,23 @@ def komorki(box):
 def zasieg(c, r, n=1, m=1):
     """Prostokąt n kolumn × m wierszy kwadratów od (c, r) w PL-1992."""
     return (X0 + c * CELL, Y0 - (r + m) * CELL, X0 + (c + n) * CELL, Y0 - r * CELL)
+
+
+def kwadrat(box):
+    """Identyfikator kwadratu o zasięgu box."""
+    return f"{round((box[0] - X0) / CELL)},{round((Y0 - box[3]) / CELL)}"
+
+
+def zrodla_poziomic(mag, cells):
+    """Modele terenu, z których powstały poziomice w kwadratach (do opisu źródeł)."""
+    ds = ogr.Open(mag.gpkg) if os.path.exists(mag.gpkg) else None
+    if ds is None or ds.GetLayerByName("poziomice") is None:
+        return set()
+    ids = ",".join(f"'{c},{r}'" for c, r in cells)
+    res = ds.ExecuteSQL(f"SELECT DISTINCT zrodlo FROM poziomice WHERE kwadrat IN ({ids})")
+    out = {f.GetField(0) for f in res}
+    ds.ReleaseResultSet(res)
+    return out
 
 
 def prostokaty(cells, maks):
@@ -211,6 +230,9 @@ def _zrodla(mag, keys, raw):
          lambda ks, b: pobieranie.pobierz_osm(opcje(ks), _ll(b), raw, gpkg)),
         ("gatunki drzew (BDL)", [k for k in keys if k == "bdl:drzewostany"], 3, 0,
          lambda ks, b: pobieranie.pobierz_drzewostany(_ll(b), raw, gpkg)),
+        # po jednym kwadracie: poziomice są przycinane do kwadratu i zastępowane całym kwadratem
+        ("poziomice (model terenu EU-DEM / Copernicus DEM)", [k for k in keys if k.startswith("nmt:")], 1, 0,
+         lambda ks, b: pobieranie.pobierz_poziomice(b, kwadrat(b), raw, gpkg)),
     ]
 
 

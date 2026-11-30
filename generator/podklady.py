@@ -1,6 +1,8 @@
 """Podkłady wydruków. Każdy wybrany podkład to osobny komplet PDF we własnym podfolderze „wydruki”."""
 from dataclasses import dataclass
 
+from warstwy import PL, SWIAT
+
 # serwer BDOT10k GUGiK nie rysuje większości obiektów w skalach mniejszych niż ok. 1:47 000
 BDOT_MAX_SKALA = 47000
 
@@ -17,6 +19,11 @@ class Podklad:
     magazyn: str = None   # klucz pokrycia magazynu, gdy podkład jest zapisywany w kaflach
     m_px: float = None    # rozdzielczość kopii w magazynie
     max_skala: int = None
+    zasieg: str = PL
+
+    @property
+    def opis(self):
+        return f"{self.label} [{self.zasieg}]"
 
 
 PODKLADY = [
@@ -31,12 +38,12 @@ PODKLADY = [
             "podklad_bdot10k", "_bdot10k", " – BDOT10k", "Podkład BDOT10k © GUGiK", max_skala=BDOT_MAX_SKALA),
     Podklad("otm", "OpenTopoMap – poziomice, styl topograficzny (online)", "OpenTopoMap",
             "podklad_opentopomap", "_opentopomap", " – OpenTopoMap",
-            "Podkład © OpenTopoMap (CC-BY-SA), dane © współtwórcy OpenStreetMap, SRTM"),
+            "Podkład © OpenTopoMap (CC-BY-SA), dane © współtwórcy OpenStreetMap, SRTM", zasieg=SWIAT),
     Podklad("cyclosm", "CyclOSM – styl rowerowy (online)", "CyclOSM",
             "podklad_cyclosm", "_cyclosm", " – CyclOSM",
-            "Podkład CyclOSM (CC-BY-SA), dane © współtwórcy OpenStreetMap"),
+            "Podkład CyclOSM (CC-BY-SA), dane © współtwórcy OpenStreetMap", zasieg=SWIAT),
     Podklad("brak", "bez podkładu – tylko warstwy z danymi", None,
-            "bez_podkladu", "_bez_podkladu", " – bez podkładu", None),
+            "bez_podkladu", "_bez_podkladu", " – bez podkładu", None, zasieg=SWIAT),
 ]
 PO_KLUCZU = {p.key: p for p in PODKLADY}
 WARSTWY = {p.warstwa for p in PODKLADY if p.warstwa}

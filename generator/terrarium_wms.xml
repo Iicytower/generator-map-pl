@@ -1,0 +1,24 @@
+<GDAL_WMS>
+  <!-- Mapzen Terrain Tiles (AWS Open Data), kodowanie terrarium: wysokość = R*256 + G + B/256 - 32768;
+       w Europie źródłem jest EU-DEM; poziom 13 to ok. 12 m na piksel w Polsce.
+       Bez ZeroBlockHttpCodes: brakujący kafel ma być błędem (zapasowe źródło), a nie wysokością -32768 m -->
+  <Service name="TMS">
+    <ServerUrl>https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png</ServerUrl>
+  </Service>
+  <DataWindow>
+    <UpperLeftX>-20037508.34</UpperLeftX>
+    <UpperLeftY>20037508.34</UpperLeftY>
+    <LowerRightX>20037508.34</LowerRightX>
+    <LowerRightY>-20037508.34</LowerRightY>
+    <TileLevel>13</TileLevel>
+    <TileCountX>1</TileCountX>
+    <TileCountY>1</TileCountY>
+    <YOrigin>top</YOrigin>
+  </DataWindow>
+  <Projection>EPSG:3857</Projection>
+  <BlockSizeX>256</BlockSizeX>
+  <BlockSizeY>256</BlockSizeY>
+  <BandsCount>3</BandsCount>
+  <MaxConnections>4</MaxConnections>
+  <UserAgent>qgis-map-builder/1.0</UserAgent>
+</GDAL_WMS>

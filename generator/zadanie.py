@@ -18,7 +18,7 @@ USTAWIENIA = os.path.join(ROOT, "ustawienia.json")
 
 BDL_KEYS = {"zanocuj", "szlaki", "sciezki_dydaktyczne", "baza_lp"}
 DRZEWOSTANY_KEYS = {"drzewostany"}
-DATA_KEYS = set(GDOS_LAYERS) | OSM_KEYS | BDL_KEYS | DRZEWOSTANY_KEYS  # opcje wymagające pobrania danych
+DATA_KEYS = set(GDOS_LAYERS) | OSM_KEYS | BDL_KEYS | DRZEWOSTANY_KEYS | {"poziomice"}  # opcje wymagające pobrania
 KLUCZE_WARSTW = [o.key for o in OPCJE]
 DOMYSLNE_WARSTWY = {o.key for o in OPCJE if o.default}
 FORMATY_ARKUSZY = ("A4", "A3", "A2", "A1", "A0")
@@ -31,7 +31,9 @@ DUZO_KARTEK = 40
 EXPORT_TIME = {300: 1, 600: 2.5}
 SIZE_600 = "3–4"
 # MB w magazynie na kwadrat (pomiar: 4 kwadraty ze wszystkimi warstwami, razem z indeksami); pozostałe opcje są małe
-MB_NA_KWADRAT = {"drogi_lesne": 1.8, "ulice": 0.8, "wody": 0.8, "drzewostany": 0.4, "szlaki": 0.25}
+# budynki, pokrycie, drogi i poziomice: pomiar dla 2 kwadratów pod Kozienicami (miasto, lasy, pola)
+MB_NA_KWADRAT = {"drogi_lesne": 1.8, "ulice": 0.8, "wody": 0.8, "drzewostany": 0.4, "szlaki": 0.25, "budynki": 2.5,
+                 "pokrycie": 0.8, "drogi": 0.4, "poziomice": 0.2}
 MB_NA_KWADRAT_INNE = 0.05
 
 
@@ -267,12 +269,8 @@ class Plan:
             p = pk.PO_KLUCZU[key]
             singles = [s for s in self.singles if pk.pasuje(p, s.scale)]
             sets = [ts for ts in self.sets if pk.pasuje(p, ts.scale)]
-            if legenda == geo.LEGENDA_KARTKA:
-                # każdy arkusz i każdy zestaw (wszystkie kartki) to jeden PDF z kartką legendy
-                n += len(singles) + len(sets)
-            else:
-                # przy legendzie w rogu każdy zestaw dostaje osobny PDF z legendą
-                n += len(singles) + sum(len(ts.sheets) for ts in sets) + (len(sets) if legenda else 0)
+            # każdy arkusz to jeden PDF, każdy zestaw (wszystkie kartki i ewentualna legenda) też
+            n += len(singles) + len(sets)
         return n
 
     def czas_eksportu(self, podklady):
@@ -327,7 +325,7 @@ def opis_kafli(plan, key):
 
 def opis_podkladu(plan, key):
     p = pk.PO_KLUCZU[key]
-    text = p.label
+    text = p.opis
     if p.magazyn:
         text += f" – {opis_kafli(plan, p.magazyn)}"
     singles, sets = plan.pominiete(key)
@@ -369,9 +367,9 @@ def opis(z, plan):
     lines += [f"Podkład: {opis_podkladu(plan, k)}" for k in z.podklady]
     if z.legenda:
         if z.legenda == geo.LEGENDA_KARTKA:
-            extra = "; każdy zestaw w jednym PDF: kartki mapy i legenda" if plan.sets else ""
+            extra = "; w PDF zestawu legenda to ostatnia strona" if plan.sets else ""
         else:
-            extra = ", przy zestawach osobna kartka" if plan.sets else ""
+            extra = ", przy zestawach osobna kartka na końcu PDF zestawu" if plan.sets else ""
         lines.append(f"Legenda: {POLOZENIA_LEGENDY[z.legenda]}{extra}")
     if z.czarno_biale:
         lines.append("Wydruki czarno-białe (skala szarości)")
@@ -426,7 +424,16 @@ def header(text):
     print(f"\n=== {text} ===")
 
 
-def attribution(keys, date, podklad):
+ZRODLA_POZIOMIC = {
+    # pełne brzmienie wymagane licencją; dłuższy opis program drukuje mniejszym pismem
+    "eu-dem": "poziomice: Mapzen Terrain Tiles, produced using Copernicus data and information funded by the "
+              "European Union – EU-DEM layers",
+    "copernicus": "poziomice: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and "
+                  "Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+}
+
+
+def attribution(keys, date, podklad, poziomice=()):
     parts = [podklad.zrodlo] if podklad.zrodlo else []
     if "cieniowanie" in keys and (not podklad.zrodlo or "GUGiK" not in podklad.zrodlo):
         parts.append("cieniowanie terenu © GUGiK")
@@ -436,6 +443,7 @@ def attribution(keys, date, podklad):
         parts.append("Lasy Państwowe (Bank Danych o Lasach)")
     if keys & OSM_KEYS:
         parts.append("© współtwórcy OpenStreetMap (ODbL)")
+    parts += [ZRODLA_POZIOMIC[z] for z in sorted(poziomice)]
     return " · ".join(parts + [f"stan danych {date}", "PL-1992"])
 
 
@@ -505,9 +513,10 @@ def wykonaj(z, plan):
     print(f"  Projekt: {qgz}")
     # wcześniejsze wydruki zostają; nadpisywane są tylko pliki o tej samej nazwie
     zrodla = complete | ({"cieniowanie"} & z.warstwy)
+    poziomice = magazyn.zrodla_poziomic(mag, plan.cells) if "poziomice" in complete else set()
     done = wydruki.generuj(proj, plan.files, plan.sets, out_dir, slug, z.nazwa,
                            "siatka" in z.warstwy, "siatka_geo" in z.warstwy,
-                           [(p, attribution(zrodla, stan, p)) for p, _ in podklady],
+                           [(p, attribution(zrodla, stan, p, poziomice)) for p, _ in podklady],
                            z.dpi, z.legenda, z.czarno_biale)
 
     header("Gotowe")

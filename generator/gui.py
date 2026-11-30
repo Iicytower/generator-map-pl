@@ -22,6 +22,8 @@ import podklady as pk
 import zadanie as zd
 from warstwy import OPCJE
 
+ZASIEG_INFO = "[Polska] – dane dostępne tylko w Polsce, [świat] – na całym świecie"
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHECKED, UNCHECKED = Qt.CheckState.Checked, Qt.CheckState.Unchecked
 ROLE = Qt.ItemDataRole.UserRole
@@ -122,24 +124,27 @@ class Okno(QWidget):
                 g.setFlags(g.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsAutoTristate)
                 g.setExpanded(True)
                 groups[o.group] = g
-            it = QTreeWidgetItem(groups[o.group], [o.label])
+            it = QTreeWidgetItem(groups[o.group], [o.opis])
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             it.setData(0, ROLE, o.key)
             it.setCheckState(0, CHECKED if o.default else UNCHECKED)
         self.warstwy.itemChanged.connect(self.odswiez)
         box_warstwy = QGroupBox("Warstwy")
-        QVBoxLayout(box_warstwy).addWidget(self.warstwy)
+        v = QVBoxLayout(box_warstwy)
+        v.addWidget(self.warstwy)
+        v.addWidget(QLabel(ZASIEG_INFO))
 
         # --- podkłady
         self.podklady = {}
         box_podklady = QGroupBox("Podkłady wydruków (każdy zaznaczony to osobny komplet PDF)")
         v = QVBoxLayout(box_podklady)
         for p in pk.PODKLADY:
-            cb = QCheckBox(p.label)
+            cb = QCheckBox(p.opis)
             cb.setChecked(p.key == "skala")
             cb.toggled.connect(self.odswiez)
             v.addWidget(cb)
             self.podklady[p.key] = cb
+        v.addWidget(QLabel(ZASIEG_INFO))
         hint = QLabel(f"„Magazyn” – kafle zapisywane w magazynie danych, pobierane raz. BDOT10k: serwer GUGiK "
                       f"rysuje go tylko w skalach do {geo.fmt_scale(pk.BDOT_MAX_SKALA)} – arkusze i zestawy "
                       "w mniejszej skali nie dostają tego wariantu. OpenTopoMap i CyclOSM to darmowe serwery "

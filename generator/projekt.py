@@ -7,7 +7,7 @@ from qgis.core import (
     Qgis, QgsProject, QgsVectorLayer, QgsRasterLayer, QgsCoordinateReferenceSystem,
     QgsRuleBasedRenderer, QgsCategorizedSymbolRenderer, QgsRendererCategory,
     QgsSingleSymbolRenderer, QgsLineSymbol, QgsFillSymbol, QgsMarkerSymbol,
-    QgsSimpleLineSymbolLayer, QgsSimpleFillSymbolLayer, QgsLinePatternFillSymbolLayer,
+    QgsSimpleLineSymbolLayer, QgsSimpleFillSymbolLayer, QgsLinePatternFillSymbolLayer, QgsPointPatternFillSymbolLayer,
     QgsSimpleMarkerSymbolLayer, QgsProperty, QgsSymbolLayer,
     QgsPalLayerSettings, QgsTextFormat, QgsTextBufferSettings, QgsVectorLayerSimpleLabeling,
     QgsReferencedRectangle, QgsRectangle, QgsUnitTypes, QgsDataSourceUri, QgsMergedFeatureRenderer,
@@ -249,6 +249,100 @@ def style_drogi(lyr):
     lyr.setMaximumScale(0)
 
 
+def style_drogi_publiczne(lyr):
+    root = QgsRuleBasedRenderer.Rule(None)
+    # (klasy OSM, tytuł, kolor wypełnienia, szerokość [mm], widoczne do skali)
+    for classes, title, color, width, max_denom in [
+        (("motorway", "motorway_link"), "Autostrady i drogi ekspresowe", "#e8636a", 1.1, 0),
+        (("trunk", "trunk_link", "primary", "primary_link"), "Drogi krajowe i główne", "#f0a04b", 0.95, 0),
+        (("secondary", "secondary_link"), "Drogi wojewódzkie", "#f7d25e", 0.8, 0),
+        (("tertiary", "tertiary_link"), "Drogi powiatowe", "#ffffff", 0.7, 0),
+        (("unclassified", "road"), "Drogi lokalne", "#ffffff", 0.55, 0),
+        # ulice osiedlowe są bardzo gęste, w małych skalach zlewają się w plamy
+        (("residential", "living_street"), "Ulice", "#ffffff", 0.45, DETAIL_SCALE),
+    ]:
+        sym = symbol(QgsLineSymbol, line("#7a7a7a", width + 0.3), line(color, width))
+        rule = QgsRuleBasedRenderer.Rule(sym, filterExp="\"highway\" IN (" + ",".join(f"'{c}'" for c in classes) + ")",
+                                         label=title)
+        if max_denom:
+            rule.setMinimumScale(max_denom)
+        root.appendChild(rule)
+    lyr.setRenderer(QgsRuleBasedRenderer(root))
+    # numery dróg krajowych i wojewódzkich; nazwy ulic daje osobna warstwa
+    s = labels(lyr, "CASE WHEN \"highway\" IN ('motorway','trunk','primary','secondary') THEN \"ref\" END",
+               text_format(6, "#303030", bold=True))
+    s.lineSettings().setMergeLines(True)
+    s.repeatDistance = 80
+    lyr.setLabeling(QgsVectorLayerSimpleLabeling(s))
+
+
+def style_budynki(lyr):
+    lyr.setRenderer(QgsSingleSymbolRenderer(symbol(QgsFillSymbol, QgsSimpleFillSymbolLayer(
+        QColor(90, 90, 90, 230), Qt.SolidPattern, QColor(0, 0, 0, 0), Qt.NoPen, 0))))
+    # w mniejszych skalach budynki są mniejsze niż kropka druku
+    lyr.setScaleBasedVisibility(True)
+    lyr.setMinimumScale(DETAIL_SCALE)
+    lyr.setMaximumScale(0)
+
+
+def style_pokrycie(lyr, czarno_biale=False):
+    def area(color, fill=None):
+        return symbol(QgsFillSymbol, *([fill] if fill else []), outline(color, 0.3))
+
+    def tint(rgba):
+        # półprzezroczyste, żeby podkład i warstwy pod spodem były widoczne
+        return QgsSimpleFillSymbolLayer(QColor(*rgba), Qt.SolidPattern, QColor(0, 0, 0, 0), Qt.NoPen, 0)
+    marsh = QgsLinePatternFillSymbolLayer.create({"lineangle": "0", "distance": "1.6", "distance_unit": "MM"})
+    dash = line("#4a7fa8", 0.25)
+    dash.setUseCustomDashPattern(True)
+    dash.setCustomDashVector([1.2, 2.2])
+    marsh.setSubSymbol(symbol(QgsLineSymbol, dash))
+    sand = QgsPointPatternFillSymbolLayer.create({"distance_x": "1.4", "distance_y": "1.4", "distance_x_unit": "MM",
+                                                  "distance_y_unit": "MM", "displacement_x": "0.7",
+                                                  "displacement_x_unit": "MM"})
+    sand.setSubSymbol(marker(name="circle", size=0.35, color="181,140,60,255", outline_style="no"))
+    categorized(lyr, "rodzaj", [
+        # w skali szarości jasna zieleń i beż dają prawie ten sam odcień: las ciemniejszy, pola bez wypełnienia
+        ("las", "Las", area("#2e7d32", tint((0, 0, 0, 28) if czarno_biale else (120, 190, 110, 80)))),
+        # symbol bez żadnej warstwy QGIS rysuje na czarno – stąd przezroczyste wypełnienie
+        ("pole", "Pola uprawne", symbol(QgsFillSymbol, tint((0, 0, 0, 0) if czarno_biale else (235, 215, 140, 70)))),
+        ("bagno", "Bagna i mokradła", area("#4a7fa8", marsh)),
+        ("piach", "Piaski, wydmy i wyrobiska", area("#b58c3c", sand)),
+    ])
+    # sąsiednie i nakładające się wielokąty lasu łączone, żeby wewnątrz kompleksu nie było linii podziału
+    lyr.setRenderer(QgsMergedFeatureRenderer(lyr.renderer().clone()))
+
+
+# (do skali, cięcie, co która pogrubiona z opisem) – rzadsze cięcie w mniejszych skalach
+POZIOMICE = [(25001, 5, 5), (50001, 10, 5), (0, 20, 5)]
+
+
+def style_poziomice(lyr):
+    root = QgsRuleBasedRenderer.Rule(None)
+    lower = 0
+    for upper, step, index in POZIOMICE:
+        for filt, width, title in [
+            (f"\"ele\" % {step * index} = 0", 0.3, f"Poziomice co {step * index} m"),
+            (f"\"ele\" % {step} = 0 AND \"ele\" % {step * index} <> 0", 0.13, f"Poziomice co {step} m"),
+        ]:
+            rule = QgsRuleBasedRenderer.Rule(symbol(QgsLineSymbol, line("#a0602d", width, alpha=200)),
+                                             filterExp=filt, label=title)
+            rule.setMaximumScale(lower)
+            rule.setMinimumScale(upper)
+            root.appendChild(rule)
+        lower = upper
+    lyr.setRenderer(QgsRuleBasedRenderer(root))
+    # opisy tylko na pogrubionych; zwykła etykieta (nie regułowa), bo tylko taką obsługuje wydruk czarno-biały
+    cases = " ".join(f"WHEN @map_scale <= {upper} THEN {step * index}" for upper, step, index in POZIOMICE if upper)
+    every = f"CASE {cases} ELSE {POZIOMICE[-1][1] * POZIOMICE[-1][2]} END"
+    s = labels(lyr, f"CASE WHEN \"ele\" % ({every}) = 0 THEN \"ele\" END", text_format(5.5, "#8a4f1e", buffer=0.6))
+    # poziomice są przycięte do kwadratów magazynu; bez scalania opis powtarzałby się przy każdej krawędzi
+    s.lineSettings().setMergeLines(True)
+    s.repeatDistance = 70
+    s.priority = 1
+    lyr.setLabeling(QgsVectorLayerSimpleLabeling(s))
+
+
 def style_ulice(lyr):
     # same nazwy bez linii – ulice rysuje już podkład GUGiK
     lyr.setRenderer(QgsNullSymbolRenderer())
@@ -384,7 +478,11 @@ LAYERS = [
     ("ochrona_natura2000", "Natura 2000 (GDOŚ)", lambda l: style_ochrona(l, "natura2000"), "Ochrona przyrody"),
     ("ochrona_ochk", "Obszary chronionego krajobrazu (GDOŚ)", lambda l: style_ochrona(l, "ochk"), "Ochrona przyrody"),
     ("ulice_osm", "Nazwy ulic (OSM)", style_ulice, "Drogi i ścieżki"),
+    ("drogi_osm", "Drogi publiczne (OSM)", style_drogi_publiczne, "Drogi i ścieżki"),
     ("drogi_lesne_osm", "Drogi leśne i ścieżki (OSM)", style_drogi, "Drogi i ścieżki"),
+    ("budynki_osm", "Budynki (OSM)", style_budynki, "Teren"),
+    ("poziomice", "Poziomice (EU-DEM / Copernicus DEM)", style_poziomice, "Teren"),
+    ("pokrycie_osm", "Lasy, pola, bagna i piaski (OSM)", style_pokrycie, "Teren"),
     ("drzewostany", "Gatunek panujący w lasach państwowych (BDL)", style_drzewostany, "Lasy"),
 ]
 
@@ -463,6 +561,8 @@ def zbuduj_projekt(qgz, gpkg, names, podklady, cieniowanie, view_box, title, cza
         lyr = QgsVectorLayer(f"{gpkg}|layername={name}", title_l, "ogr")
         if lyr.isValid():
             style(lyr)
+            if name == "pokrycie_osm" and czarno_biale:
+                style_pokrycie(lyr, czarno_biale)
         add(lyr, group)
 
     if cieniowanie:

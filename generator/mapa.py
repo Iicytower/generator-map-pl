@@ -166,7 +166,7 @@ def ask_layers(selected):
             if o.group != group:
                 group = o.group
                 print(f"  {group}:")
-            print(f"    {i:2d}. [{'x' if o.key in selected else ' '}] {o.label}")
+            print(f"    {i:2d}. [{'x' if o.key in selected else ' '}] {o.opis}")
         a = ask("Numery do włączenia/wyłączenia (np. 4 5 17) albo Enter, aby zatwierdzić: ")
         if not a:
             return selected
@@ -258,13 +258,12 @@ def argumenty():
                                                        "domyślnie jak przy ostatnim uruchomieniu albo domyślne")
     p.add_argument("--podklad", metavar="KLUCZE",
                    help="podkłady wydruków oddzielone przecinkami, każdy to osobny komplet PDF: " +
-                        ", ".join(f"{p.key} – {p.label}" for p in pk.PODKLADY) + " (domyślnie skala)")
+                        ", ".join(f"{p.key} – {p.opis}" for p in pk.PODKLADY) + " (domyślnie skala)")
     p.add_argument("--dpi", type=int, choices=(300, 600), help="rozdzielczość wydruków (domyślnie 300)")
     p.add_argument("--legenda", nargs="?", const="lg", choices=tuple(zd.POLOZENIA_LEGENDY),
                    help="legenda ze skalą: " +
                         ", ".join(f"{k} – {v}" for k, v in zd.POLOZENIA_LEGENDY.items()) +
-                        " (domyślnie lg); przy rogu zestawy dostają osobny PDF z legendą, przy kartce każdy zestaw "
-                        "to jeden PDF z kartkami mapy i legendą")
+                        " (domyślnie lg); zestawy dostają legendę na ostatniej stronie swojego PDF")
     p.add_argument("--czarno-biale", action="store_true",
                    help="wydruki czarno-białe: cała mapa w skali szarości (pliki z dopiskiem _cz-b)")
     p.add_argument("--pobierz-od-nowa", action="store_true",
@@ -341,7 +340,7 @@ def main():
     args = argumenty()
     if args.lista_warstw:
         for o in OPCJE:
-            print(f"  {o.key:22s} {'[x]' if o.default else '[ ]'} {o.label}")
+            print(f"  {o.key:22s} {'[x]' if o.default else '[ ]'} {o.opis}")
         return
     if args.magazyn:
         try:

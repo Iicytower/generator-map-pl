@@ -17,11 +17,14 @@ Na mapach mogą się znaleźć:
 - źródła i punkty z wodą pitną,
 - parki narodowe, parki krajobrazowe, rezerwaty, Natura 2000 i obszary chronionego krajobrazu,
 - miejsca biwakowe, punkty widokowe, stacje kolejowe, sklepy,
-- drogi leśne i ścieżki, nazwy ulic (drobnym pismem, opcjonalnie),
+- drogi publiczne z numerami dróg, drogi leśne i ścieżki, nazwy ulic (drobnym pismem, opcjonalnie),
+- poziomice (co 5, 10 albo 20 m zależnie od skali), lasy i pola (półprzezroczyste wypełnienie), obrysy bagien i piasków oraz budynki,
 - panujący gatunek drzew w lasach państwowych (sosna, dąb, buk…), jako półprzezroczysty kolor,
 - siatka kilometrowa, siatka kartograficzna (południki i równoleżniki) i cieniowanie rzeźby terenu,
 - legenda ze skalą – nałożona na mapę albo na osobnej kartce A4 w tym samym pliku PDF,
 - wydruki czarno-białe (cała mapa w skali szarości).
+
+Przy każdej warstwie i każdym podkładzie program pokazuje zasięg danych: **[Polska]** – źródło obejmuje tylko Polskę (GUGiK, GDOŚ, Lasy Państwowe), **[świat]** – źródło ogólnoświatowe (OpenStreetMap, modele terenu, OpenTopoMap, CyclOSM). Mapy są zawsze rysowane w układzie PL-1992, więc daleko poza Polską będą coraz bardziej zniekształcone.
 
 ## Wymagania
 
@@ -102,8 +105,8 @@ Odpowiadaj na pytania i każdą odpowiedź zatwierdzaj klawiszem Enter.
 
 Legenda pokazuje tylko to, co rzeczywiście widać na danym arkuszu, a pod nią jest skala liczbowa i liniowa. Można ją umieścić na dwa sposoby:
 
-- **W rogu mapy** – na półprzezroczystym tle, w wybranym rogu. Na arkuszach A4 jest mniejsza, żeby nie zasłaniać mapy. Zestawy kartek do sklejenia dostają zamiast tego osobny plik z legendą całego zestawu (`…_legenda.pdf`), a na kartkach mapy zostaje sama skala.
-- **Na osobnej kartce A4** (`kartka`) – mapa zostaje niezasłonięta, a legenda trafia na kartkę A4 na końcu tego samego pliku PDF. Przy zestawach wszystkie kartki zestawu i kartka z legendą trafiają do jednego pliku PDF (`…_zestaw1_6xA3_1-25000.pdf`) zamiast osobnych plików dla każdej kartki.
+- **W rogu mapy** – na półprzezroczystym tle, w wybranym rogu. Na arkuszach A4 jest mniejsza, żeby nie zasłaniać mapy. Zestawy kartek do sklejenia dostają zamiast tego kartkę z legendą całego zestawu jako ostatnią stronę swojego PDF, a na kartkach mapy zostaje sama skala.
+- **Na osobnej kartce A4** (`kartka`) – mapa zostaje niezasłonięta, a legenda trafia na kartkę A4 na końcu tego samego pliku PDF. Przy zestawach kartka z legendą jest ostatnią stroną PDF zestawu.
 
 ### Wydruki czarno-białe
 
@@ -115,6 +118,21 @@ Szlaki różnych kolorów mają w szarościach podobne odcienie (np. czerwony i 
 
 - **Siatka kilometrowa** – linie układu PL-1992 co 0,5–50 km, opisane w kilometrach (szare).
 - **Siatka kartograficzna** – południki i równoleżniki co pełne minuty, opisane w stopniach i minutach (niebieskie). Odstęp linii zależy od skali. Obie siatki można włączyć jednocześnie.
+
+### Poziomice
+
+Poziomice program wylicza sam z modelu terenu i zapisuje w magazynie. Cięcie zależy od skali wydruku: do 1:25 000 co 5 m, do 1:50 000 co 10 m, w mniejszych skalach co 20 m. Co piąta poziomica jest pogrubiona i opisana wysokością.
+
+Model terenu pochodzi z Mapzen Terrain Tiles (w Europie to EU-DEM, ok. 25 m). Gdy ta usługa nie odpowiada, program bierze Copernicus DEM 30 m. Oba modele są dużo mniej dokładne niż lidarowy NMT GUGiK, którego usługa jest jednak zbyt wolna do pobierania większych obszarów. Dlatego:
+
+- w górach i na pagórkach poziomice dobrze oddają rzeźbę,
+- na płaskich terenach poziomice co 5 m są przybliżone, a wokół niektórych kęp lasu pojawiają się małe pętle (model widzi korony drzew jako wzniesienie). Bardzo małe zamknięte pętle program pomija.
+
+### Drogi i obrysy terenu
+
+- **Drogi publiczne** (OSM): od autostrad po drogi lokalne, w kolorach według klasy, z numerami dróg krajowych i wojewódzkich. Ulice osiedlowe pojawiają się od skali 1:55 000. Przydają się zwłaszcza z ortofotomapą, OpenTopoMap albo bez podkładu – mapa topograficzna GUGiK ma już drogi.
+- **Lasy, pola, bagna i piaski** (OSM): lasy z zieloną granicą i jasnozielonym wypełnieniem, pola uprawne z jasnożółtym wypełnieniem, bagna i mokradła z kreskami, piaski, wydmy, plaże oraz piaskownie i żwirownie z kropkami. Wypełnienia są półprzezroczyste, więc podkład pozostaje widoczny. Na wydrukach czarno-białych las jest jasnoszary, a pola zostają białe, żeby oba dało się odróżnić.
+- **Budynki** (OSM): ciemnoszare obrysy budynków, widoczne od skali 1:55 000 – w mniejszych skalach byłyby mniejsze niż kropka druku. W miastach to najwięcej danych do pobrania (kilka MB na kwadrat magazynu).
 
 ## Wersja bez pytań
 
@@ -221,7 +239,7 @@ Wydruki PDF zostają. Projekty `.qgz` otworzą się bez usuniętych danych, dop�
 
 ## Drukowanie
 
-Drukuj w **rzeczywistym rozmiarze (100%)** i wyłącz opcję „dopasuj do strony”. Tylko wtedy skala na wydruku się zgadza, a kartki z zestawu pasują do siebie po sklejeniu.
+Drukuj w **rzeczywistym rozmiarze (100%)** i wyłącz opcję „dopasuj do strony”. Tylko wtedy skala na wydruku się zgadza, a kartki z zestawu pasują do siebie po sklejeniu. Każdy zestaw to jeden wielostronicowy PDF (np. `…_zestaw1_6xA3_1-25000.pdf`): strony to kartki w kolejności rzędami od lewej górnej, a jeśli wybrano legendę – na końcu kartka z legendą.
 
 ## Gdy coś nie działa
 
@@ -231,9 +249,10 @@ Drukuj w **rzeczywistym rozmiarze (100%)** i wyłącz opcję „dopasuj do stron
 
 ## Źródła danych
 
-- Mapa topograficzna, cieniowanie terenu: © GUGiK (geoportal.gov.pl)
+- Mapa topograficzna, ortofotomapa, BDOT10k, cieniowanie terenu: © GUGiK (geoportal.gov.pl)
+- Poziomice: Mapzen Terrain Tiles (EU-DEM – produced using Copernicus data and information funded by the European Union), zapasowo Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA. Instytucje odpowiedzialne za program Copernicus nie ponoszą odpowiedzialności za jakiekolwiek wykorzystanie tych danych.
 - Formy ochrony przyrody: © Generalna Dyrekcja Ochrony Środowiska
 - Szlaki, „Zanocuj w lesie”, baza noclegowa, gatunki drzew: © Bank Danych o Lasach (Lasy Państwowe). Gatunki drzew są dostępne tylko dla lasów zarządzanych przez Lasy Państwowe; lasy prywatne, gminne i w parkach narodowych zostają bez koloru.
-- Szlaki, wody, źródła, drogi, punkty: © współtwórcy OpenStreetMap (licencja ODbL)
+- Szlaki, wody, źródła, drogi, budynki, lasy, pola, bagna i piaski, punkty: © współtwórcy OpenStreetMap (licencja ODbL)
 
 Informacja o źródłach jest wydrukowana na każdej mapie.

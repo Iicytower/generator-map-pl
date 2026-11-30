@@ -1,9 +1,10 @@
-"""Pobieranie danych (GDOŚ, Bank Danych o Lasach, OpenStreetMap, podkłady GUGiK w kaflach) do magazynu.
+"""Pobieranie danych (GDOŚ, Bank Danych o Lasach, OpenStreetMap, poziomice, podkłady GUGiK w kaflach) do magazynu.
 
 Każdy obiekt dostaje zrodlo_id ze źródła: ponowne pobranie tego samego obiektu (np. z sąsiedniego kwadratu)
 zastępuje go zamiast dublować. Obiekty nie są przycinane – w mozaice przycięte wielokąty miałyby sztuczne krawędzie.
 """
 import json
+import math
 import os
 import time
 import urllib.error
@@ -11,8 +12,10 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
-from osgeo import gdal, ogr
+import numpy
+from osgeo import gdal, ogr, osr
 
+import geo
 from warstwy import GDOS_LAYERS
 
 gdal.UseExceptions()
@@ -216,6 +219,10 @@ DROGI = ("path", "footway", "track", "cycleway", "bridleway", "steps")
 ULICE = ("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street",
          "pedestrian", "service")
 CIEKI = ("river", "stream", "canal", "ditch", "drain")
+# drogi publiczne; drogi leśne i ścieżki to osobna warstwa (DROGI), drogi dojazdowe do posesji pominięte
+DROGI_PUBLICZNE = ("motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary",
+                   "secondary_link", "tertiary", "tertiary_link", "unclassified", "residential", "living_street",
+                   "road")
 
 
 def classify_poi(t):
@@ -269,6 +276,8 @@ def _json_query(b, keys):
         ways.append(f'way["highway"~"^({"|".join(ULICE)})$"]["name"]({b});')
     if "wody" in keys:
         ways.append(f'way["waterway"~"^({"|".join(CIEKI)})$"]({b});')
+    if "drogi" in keys:
+        ways.append(f'way["highway"~"^({"|".join(DROGI_PUBLICZNE)})$"]({b});')
     if ways:
         parts.append("(" + "".join(ways) + ");out geom;")
     pois = [f"{q}({b});" for k in keys if k in POI_QUERIES for q in POI_QUERIES[k]]
@@ -282,6 +291,34 @@ def _water_query(b):
             f'way["natural"="water"]({b});relation["natural"="water"]({b});'
             f'way["landuse"~"^(reservoir|basin)$"]({b});way["waterway"="riverbank"]({b});'
             ");(._;>;);out body;")
+
+
+def _pokrycie_query(b):
+    return ("[out:xml][timeout:300];("
+            f'way["landuse"="forest"]({b});relation["landuse"="forest"]({b});'
+            f'way["natural"="wood"]({b});relation["natural"="wood"]({b});'
+            f'way["natural"~"^(wetland|sand|dune|beach)$"]({b});relation["natural"~"^(wetland|sand|dune|beach)$"]({b});'
+            f'way["landuse"~"^(quarry|farmland)$"]({b});relation["landuse"~"^(quarry|farmland)$"]({b});'
+            ");(._;>;);out body;")
+
+
+def _wielokaty(query, raw, gpkg, name, where, fields, columns):
+    """Wielokąty OSM (obiekty zamknięte i relacje) z zapytania Overpass do warstwy name magazynu.
+    columns: kolumny wynikowe (SQL) obok geometrii i zrodlo_id."""
+    path = os.path.join(raw, f"{name}.osm")
+    with open(path, "wb") as f:
+        f.write(http(OVERPASS, data=query))
+    tmp = os.path.join(raw, f"{name}_tmp.gpkg")
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    cfg = {"OSM_USE_CUSTOM_INDEXING": "NO"}  # Overpass nie sortuje elementów po id
+    gdal.SetConfigOption("OSM_USE_CUSTOM_INDEXING", "NO")
+    gdal.VectorTranslate(tmp, path, format="GPKG", layers=["multipolygons"], layerName="w", where=where,
+                         selectFields=["osm_id", "osm_way_id"] + fields, geometryType="MULTIPOLYGON")
+    gdal.SetConfigOption("OSM_USE_CUSTOM_INDEXING", None)
+    return to_gpkg(gpkg, tmp, name, "EPSG:4326", "MULTIPOLYGON", config=cfg,
+                   sql=f"SELECT geom, coalesce(osm_id, '') || '/' || coalesce(osm_way_id, '') AS zrodlo_id, "
+                       f"{columns} FROM w GROUP BY zrodlo_id")
 
 
 def _line(el):
@@ -328,7 +365,9 @@ def pobierz_osm(keys, ll, raw, gpkg):
     # odcinki szlaków też są drogami i ciekami – do warstw trafiają tylko pasujące do zapytań o drogi i cieki
     for key, tag, values, name, fields in (("drogi_lesne", "highway", DROGI, "drogi_lesne_osm", ("highway", "name")),
                                            ("ulice", "highway", ULICE, "ulice_osm", ("highway", "name")),
-                                           ("wody", "waterway", CIEKI, "cieki_osm", ("waterway", "name"))):
+                                           ("wody", "waterway", CIEKI, "cieki_osm", ("waterway", "name")),
+                                           ("drogi", "highway", DROGI_PUBLICZNE, "drogi_osm",
+                                            ("highway", "name", "ref"))):
         if key not in keys:
             continue
         feats = [{"type": "Feature", "geometry": _line(el),
@@ -371,6 +410,18 @@ def pobierz_osm(keys, ll, raw, gpkg):
             gpkg, tmp, "wody_osm", "EPSG:4326", "MULTIPOLYGON", config=cfg,
             sql="SELECT *, coalesce(osm_id, '') || '/' || coalesce(osm_way_id, '') AS zrodlo_id FROM wody "
                 "GROUP BY zrodlo_id")
+    if "pokrycie" in keys:
+        out["pokrycie_osm"] = _wielokaty(
+            _pokrycie_query(b), raw, gpkg, "pokrycie_osm",
+            "landuse IN ('forest','quarry','farmland') OR \"natural\" IN ('wood','wetland','sand','dune','beach')",
+            ["name", "landuse", "natural"],
+            "name, CASE WHEN landuse = 'forest' OR \"natural\" = 'wood' THEN 'las' "
+            "WHEN \"natural\" = 'wetland' THEN 'bagno' WHEN landuse = 'farmland' THEN 'pole' "
+            "ELSE 'piach' END AS rodzaj")
+    if "budynki" in keys:
+        out["budynki_osm"] = _wielokaty(
+            f'[out:xml][timeout:300];(way["building"]({b});relation["building"]({b}););(._;>;);out body;',
+            raw, gpkg, "budynki_osm", "building IS NOT NULL", ["building"], "building")
     for name, cnt in out.items():
         print(f"    {name}: {cnt}")
 
@@ -426,3 +477,123 @@ def warstwy_bdot():
 
     walk(root.find("w:Capability/w:Layer", ns))
     return names
+
+
+# --- poziomice -------------------------------------------------------------------------------------
+
+POZIOMICE_CO = 5     # m; styl pokazuje co którą według skali wydruku
+DEM_PX = 10          # m, siatka modelu terenu w PL-1992
+DEM_ZAPAS = 200      # m wokół kwadratu, żeby interpolacja na brzegu nie zniekształcała poziomic
+MIN_PETLA = 300      # m; krótsze zamknięte poziomice to zwykle szum modelu (np. kępy drzew)
+NODATA = -9999
+COPERNICUS = "/vsicurl/https://copernicus-dem-30m.s3.amazonaws.com/{0}/{0}.tif"
+
+
+def _siatka(box):
+    # stała siatka pikseli dla całego kraju: kwadraty liczone osobno mają te same poziomice na wspólnej krawędzi
+    return (math.floor((box[0] - DEM_ZAPAS) / DEM_PX) * DEM_PX, math.floor((box[1] - DEM_ZAPAS) / DEM_PX) * DEM_PX,
+            math.ceil((box[2] + DEM_ZAPAS) / DEM_PX) * DEM_PX, math.ceil((box[3] + DEM_ZAPAS) / DEM_PX) * DEM_PX)
+
+
+def _warp(dst, src, box):
+    gdal.Warp(dst, src, dstSRS="EPSG:2180", outputBounds=_siatka(box), xRes=DEM_PX, yRes=DEM_PX,
+              resampleAlg="cubicspline", srcNodata=NODATA, dstNodata=NODATA, format="GTiff")
+
+
+def _dem_terrarium(box, raw, dst):
+    rgb = os.path.join(raw, "terrarium.tif")
+    ext = geo.grow(_siatka(box), 100)
+    gdal.Translate(rgb, os.path.join(HERE, "terrarium_wms.xml"), projWin=[ext[0], ext[3], ext[2], ext[1]],
+                   projWinSRS="EPSG:2180")
+    ds = gdal.Open(rgb)
+    r, g, b = (ds.GetRasterBand(i).ReadAsArray().astype("float32") for i in (1, 2, 3))
+    # dekodowanie w siatce źródła; interpolacja dopiero na wysokościach, nie na kanałach koloru
+    elev = numpy.where((r == 0) & (g == 0) & (b == 0), NODATA, r * 256 + g + b / 256 - 32768)
+    path = os.path.join(raw, "terrarium_m.tif")
+    out = gdal.GetDriverByName("GTiff").Create(path, ds.RasterXSize, ds.RasterYSize, 1, gdal.GDT_Float32)
+    out.SetGeoTransform(ds.GetGeoTransform())
+    out.SetProjection(ds.GetProjection())
+    out.GetRasterBand(1).SetNoDataValue(NODATA)
+    out.GetRasterBand(1).WriteArray(elev)
+    out = ds = None
+    _warp(dst, path, box)
+
+
+def _dem_copernicus(box, dst):
+    s, w, n, e = geo.box_2180_to_ll(_siatka(box))
+    tiles = []
+    for lat in range(math.floor(s), math.floor(n) + 1):
+        for lon in range(math.floor(w), math.floor(e) + 1):
+            path = COPERNICUS.format(f"Copernicus_DSM_COG_10_N{lat:02d}_00_E{lon:03d}_00_DEM")
+            try:
+                gdal.Open(path)
+            except RuntimeError:
+                continue  # nad morzem nie ma kafli
+            tiles.append(path)
+    if not tiles:
+        raise RuntimeError("brak kafli Copernicus DEM dla tego obszaru")
+    _warp(dst, tiles, box)
+
+
+def pobierz_poziomice(box, kwadrat, raw, gpkg):
+    """Poziomice jednego kwadratu magazynu (box w PL-1992) z modelu terenu Terrain Tiles (EU-DEM),
+    a gdy jest niedostępny – z Copernicus DEM."""
+    dem = os.path.join(raw, "dem.tif")
+    try:
+        _dem_terrarium(box, raw, dem)
+        zrodlo = "eu-dem"
+    except RuntimeError as e:
+        print(f"    Terrain Tiles niedostępne ({str(e).splitlines()[0][:120]}) – model terenu z Copernicus DEM")
+        _dem_copernicus(box, dem)
+        zrodlo = "copernicus"
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(2180)
+    mem = ogr.GetDriverByName("Memory").CreateDataSource("")
+    lines = mem.CreateLayer("c", srs, ogr.wkbLineString)
+    lines.CreateField(ogr.FieldDefn("id", ogr.OFTInteger))
+    lines.CreateField(ogr.FieldDefn("ele", ogr.OFTReal))
+    ds = gdal.Open(dem)
+    gdal.ContourGenerate(ds.GetRasterBand(1), POZIOMICE_CO, 0, [], 1, NODATA, lines, 0, 1)
+    ds = None
+
+    cell = ogr.CreateGeometryFromWkt(f"POLYGON(({box[0]} {box[1]},{box[2]} {box[1]},{box[2]} {box[3]},"
+                                     f"{box[0]} {box[3]},{box[0]} {box[1]}))")
+    tmp = os.path.join(raw, "poziomice.gpkg")
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    out_ds = ogr.GetDriverByName("GPKG").CreateDataSource(tmp)
+    out = out_ds.CreateLayer("poziomice", srs, ogr.wkbMultiLineString)
+    for name, typ in (("zrodlo_id", ogr.OFTString), ("kwadrat", ogr.OFTString), ("ele", ogr.OFTInteger),
+                      ("zrodlo", ogr.OFTString)):
+        out.CreateField(ogr.FieldDefn(name, typ))
+    out.StartTransaction()
+    for i, f in enumerate(lines):
+        g = f.GetGeometryRef()
+        if g.GetPoint(0) == g.GetPoint(g.GetPointCount() - 1) and g.Length() < MIN_PETLA:
+            continue
+        # najpierw przycięcie, potem uproszczenie: końce na krawędzi kwadratu zostają w miejscu
+        g = g.Intersection(cell)
+        parts = [g.GetGeometryRef(j) for j in range(g.GetGeometryCount())] if g.GetGeometryCount() else [g]
+        multi = ogr.Geometry(ogr.wkbMultiLineString)
+        for part in parts:
+            if part.GetGeometryType() in (ogr.wkbLineString, ogr.wkbLineString25D) and part.GetPointCount() > 1:
+                multi.AddGeometry(part.Simplify(1.0))
+        if multi.IsEmpty():
+            continue
+        feat = ogr.Feature(out.GetLayerDefn())
+        feat.SetGeometry(multi)
+        feat.SetField("zrodlo_id", f"{kwadrat}/{i}")
+        feat.SetField("kwadrat", kwadrat)
+        feat.SetField("ele", round(f.GetField("ele")))
+        feat.SetField("zrodlo", zrodlo)
+        out.CreateFeature(feat)
+    out.CommitTransaction()
+    out = out_ds = None
+
+    # poziomice nie mają stałych identyfikatorów – stare z tego kwadratu usuwane w całości
+    ds = ogr.Open(gpkg, 1) if os.path.exists(gpkg) else None
+    if ds is not None and ds.GetLayerByName("poziomice"):
+        ds.ExecuteSQL(f"DELETE FROM poziomice WHERE kwadrat = '{kwadrat}'")
+    ds = None
+    n = to_gpkg(gpkg, tmp, "poziomice", "EPSG:2180", "MULTILINESTRING", src_layer="poziomice")
+    print(f"    poziomice ({zrodlo}): {n}")
