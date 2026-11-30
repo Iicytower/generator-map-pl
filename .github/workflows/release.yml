@@ -26,7 +26,16 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Instalacja QGIS LTR
-        run: choco install qgis-ltr -y --no-progress
+        # serwer Chocolatey bywa przeciążony (504) i choco kończy się wtedy bez błędu, nic nie instalując
+        run: |
+          for ($i = 1; $i -le 3; $i++) {
+            choco install qgis-ltr -y --no-progress
+            if (Get-ChildItem "$env:ProgramFiles\QGIS 3.*" -Directory -ErrorAction SilentlyContinue) { exit 0 }
+            Write-Host "QGIS się nie zainstalował (próba $i z 3)"
+            if ($i -lt 3) { Start-Sleep -Seconds 60 }
+          }
+          Write-Error "Nie udało się zainstalować QGIS z Chocolatey"
+          exit 1
       - name: Uruchomienie launcherów
         shell: cmd
         run: |

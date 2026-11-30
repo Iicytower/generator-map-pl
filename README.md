@@ -38,7 +38,7 @@ Przy każdej warstwie i każdym podkładzie program pokazuje zasięg danych: **[
 
    - **Linux (pakiety dystrybucji):** zainstaluj QGIS 3.x razem z modułem Pythona, np. w Debianie i Ubuntu pakiety `qgis` i `python3-qgis`. Jeśli są dostępne obie instalacje, program użyje tej z pakietów.
 2. **Połączenie z internetem.** Dane i podkłady mapowe są pobierane w trakcie pracy.
-3. **Wolne miejsce na dysku:** zwykle kilkadziesiąt do kilkuset MB w magazynie danych (patrz *Magazyn pobranych danych*). Przy podkładzie 1:10 000 albo ortofotomapie i dużym obszarze może to być ponad 1 GB. Program pokazuje szacowany rozmiar, zanim cokolwiek pobierze.
+3. **Wolne miejsce na dysku:** zwykle kilkadziesiąt do kilkuset MB w magazynie danych (patrz *Magazyn pobranych danych*). Przy podkładzie 1:10 000 albo ortofotomapie i dużym obszarze może to być ponad 1 GB. Z warstw najwięcej zajmują budynki (w miastach kilka MB na kwadrat magazynu ok. 11 × 11 km) oraz drogi leśne i ścieżki. Program pokazuje szacowany rozmiar, zanim cokolwiek pobierze.
 4. **Czas:** przygotowanie kompletu map trwa od kilku minut do ponad godziny. Zależy to od wielkości obszaru, liczby kartek i wybranej rozdzielczości.
 
 Nie trzeba nic programować.
