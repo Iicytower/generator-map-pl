@@ -20,7 +20,8 @@ Na mapach mogą się znaleźć:
 - drogi leśne i ścieżki, nazwy ulic (drobnym pismem, opcjonalnie),
 - panujący gatunek drzew w lasach państwowych (sosna, dąb, buk…), jako półprzezroczysty kolor,
 - siatka kilometrowa, siatka kartograficzna (południki i równoleżniki) i cieniowanie rzeźby terenu,
-- legenda ze skalą – nałożona na mapę albo na osobnej kartce A4 w tym samym pliku PDF.
+- legenda ze skalą – nałożona na mapę albo na osobnej kartce A4 w tym samym pliku PDF,
+- wydruki czarno-białe (cała mapa w skali szarości).
 
 ## Wymagania
 
@@ -93,6 +94,7 @@ Odpowiadaj na pytania i każdą odpowiedź zatwierdzaj klawiszem Enter.
 - **Warstwy:** lista z numerami. Wpisanie numeru włącza albo wyłącza warstwę.
 - **Podkład:** `skala` – podkład GUGiK dobrany do skali wydruku, `10k` – bardzo szczegółowy podkład 1:10 000, taki jak przy dużym przybliżeniu, `oba` – dwa komplety map, po jednym z każdym podkładem. Przy podkładzie 1:10 000 program podaje, ile danych trzeba będzie pobrać.
 - **Rozdzielczość: 300 albo 600 dpi.** 600 dpi daje ostrzejszy podkład, ale pliki są 3–4 razy większe, a eksport trwa dłużej.
+- **Wydruki czarno-białe:** cała mapa w skali szarości (patrz *Wydruki czarno-białe*).
 - **Legenda:** czy ją dodać i gdzie: w rogu arkusza (`lg` – lewy górny, `pg` – prawy górny, `ld` – lewy dolny, `pd` – prawy dolny) albo `kartka` – na osobnej kartce A4 w tym samym pliku PDF.
 - **Potwierdzenia:** jeśli obszar był już generowany, czy nadpisać jego projekt QGIS (ręczne zmiany w nim przepadną); jeśli trzeba coś pobrać – ile miejsca na dysku potrzeba (szacunek z zapasem) i ile jest wolnego. Odpowiedź „nie” przerywa pracę. Te same pytania zadaje okno programu po kliknięciu **Generuj mapy…**.
 
@@ -102,6 +104,12 @@ Legenda pokazuje tylko to, co rzeczywiście widać na danym arkuszu, a pod nią 
 
 - **W rogu mapy** – na półprzezroczystym tle, w wybranym rogu. Na arkuszach A4 jest mniejsza, żeby nie zasłaniać mapy. Zestawy kartek do sklejenia dostają zamiast tego osobny plik z legendą całego zestawu (`…_legenda.pdf`), a na kartkach mapy zostaje sama skala.
 - **Na osobnej kartce A4** (`kartka`) – mapa zostaje niezasłonięta, a legenda trafia na kartkę A4 na końcu tego samego pliku PDF. Przy zestawach wszystkie kartki zestawu i kartka z legendą trafiają do jednego pliku PDF (`…_zestaw1_6xA3_1-25000.pdf`) zamiast osobnych plików dla każdej kartki.
+
+### Wydruki czarno-białe
+
+Podkład, cieniowanie, symbole, etykiety i legenda są w skali szarości – do drukowania na drukarce czarno-białej albo bez zużywania kolorowego tuszu. Pliki dostają dopisek `_cz-b`, więc nie nadpisują kolorowych wydruków tego samego obszaru. Siatka kartograficzna jest wtedy szara i przerywana, żeby odróżniała się od kilometrowej.
+
+Szlaki różnych kolorów mają w szarościach podobne odcienie (np. czerwony i niebieski) – ich kolor najlepiej rozpoznać po nazwie lub oznakowaniu w terenie. Podobnie gatunki drzew i formy ochrony przyrody rozróżnia się gorzej niż w kolorze.
 
 ### Siatki
 
@@ -137,6 +145,7 @@ Z argumentami (na Windowsie `mapa.bat` zamiast `./mapa.sh`):
 | `--lista-warstw` | wypisuje klucze warstw i kończy pracę |
 | `--podklad skala\|10k\|oba` | podkład wydruków: dobrany do skali, 1:10 000 albo oba warianty; domyślnie `skala` |
 | `--dpi 300` albo `--dpi 600` | rozdzielczość wydruków, domyślnie 300 |
+| `--czarno-biale` | wydruki czarno-białe: cała mapa w skali szarości, pliki z dopiskiem `_cz-b` |
 | `--legenda [POŁOŻENIE]` | legenda ze skalą: w rogu mapy `lg`, `pg`, `ld`, `pd` (domyślnie `lg`) albo `kartka` – na osobnej kartce A4 w tym samym PDF (patrz *Legenda*) |
 | `--pobierz-od-nowa` | pobiera dane zasięgu od nowa, zamiast brać je z magazynu |
 | `--magazyn FOLDER` | folder magazynu pobranych danych; program go zapamiętuje |
@@ -157,11 +166,12 @@ Przykładowy plik zadania:
  "podklad": "skala",
  "dpi": 300,
  "uzyj_pobranych": true,
- "legenda": "pg"
+ "legenda": "pg",
+ "czarno_biale": false
 }
 ```
 
-`"legenda"` przyjmuje te same wartości co `--legenda`; `null` albo brak tego pola oznacza mapy bez legendy.
+`"legenda"` przyjmuje te same wartości co `--legenda`; `null` albo brak tego pola oznacza mapy bez legendy. `"czarno_biale": true` daje wydruki w skali szarości.
 
 ## Gdzie są gotowe mapy
 

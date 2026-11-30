@@ -10,10 +10,10 @@ from qgis.core import (
     QgsSimpleMarkerSymbolLayer, QgsProperty, QgsSymbolLayer,
     QgsPalLayerSettings, QgsTextFormat, QgsTextBufferSettings, QgsVectorLayerSimpleLabeling,
     QgsReferencedRectangle, QgsRectangle, QgsUnitTypes, QgsDataSourceUri, QgsMergedFeatureRenderer,
-    QgsNullSymbolRenderer,
+    QgsNullSymbolRenderer, QgsHueSaturationFilter, QgsRenderContext,
 )
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtGui import QColor, QFont, QPainter
+from qgis.PyQt.QtGui import QColor, QFont, QPainter, qGray
 
 TOPO_NAME = "Mapa topograficzna (GUGiK)"
 TOPO10K_NAME = "Mapa topograficzna 1:10 000 (GUGiK, kopia lokalna)"
@@ -171,19 +171,19 @@ def style_zanocuj(lyr):
 
 def style_szlaki_osm(lyr):
     root = QgsRuleBasedRenderer.Rule(None)
-    # wszystkie szlaki przerywane; rodzaj rozróżnia długość kresek [mm] (None = kropki)
+    # wszystkie szlaki przerywane; rodzaj rozróżnia wzór [mm]: kreska, odstęp…; kreska ~0 z okrągłym końcem to kropka
+    dot = 0.01
     for rodzaj, title, dashes, width in [
-        ("pieszy", "Szlaki piesze", [3.5, 1.5], 0.5),
-        ("rowerowy", "Szlaki rowerowe", [1.6, 1.2], 0.4),
-        ("konny", "Szlaki konne", None, 0.45),
+        ("pieszy", "Szlaki piesze", [2.5, 1.2], 0.5),
+        ("rowerowy", "Szlaki rowerowe", [dot, 1.0], 0.5),
+        ("konny", "Szlaki konne", [dot, 2.2], 0.55),
         ("narciarski", "Szlaki narciarskie", [3.0, 1.0, 0.6, 1.0], 0.4),
     ]:
         halo = line("#ffffff", width + 0.4, alpha=170)
-        main = line("#666666", width, Qt.DotLine if dashes is None else Qt.SolidLine)
-        if dashes:
-            main.setPenCapStyle(Qt.FlatCap)
-            main.setUseCustomDashPattern(True)
-            main.setCustomDashVector(dashes)
+        main = line("#666666", width)
+        main.setPenCapStyle(Qt.RoundCap if dot in dashes else Qt.FlatCap)
+        main.setUseCustomDashPattern(True)
+        main.setCustomDashVector(dashes)
         main.setDataDefinedProperty(QgsSymbolLayer.PropertyStrokeColor, QgsProperty.fromField("kolor"))
         root.appendChild(QgsRuleBasedRenderer.Rule(symbol(QgsLineSymbol, halo, main),
                                                    filterExp=f"\"rodzaj\" = '{rodzaj}'", label=title))
@@ -361,12 +361,50 @@ LAYERS = [
 ]
 
 
+# --- skala szarości ------------------------------------------------------------------------------
+
+def szary(c):
+    g = qGray(c.rgb())
+    return QColor(g, g, g, c.alpha())
+
+
+def _symbol_na_szarosc(sym):
+    for sl in sym.symbolLayers():
+        for get, set_ in ((sl.color, sl.setColor), (sl.strokeColor, sl.setStrokeColor), (sl.fillColor, sl.setFillColor)):
+            if get().isValid():
+                set_(szary(get()))
+        for key in (QgsSymbolLayer.PropertyFillColor, QgsSymbolLayer.PropertyStrokeColor):
+            prop = sl.dataDefinedProperties().property(key)
+            if prop.isActive():
+                sl.setDataDefinedProperty(key, QgsProperty.fromExpression(
+                    f"color_grayscale_average({prop.asExpression()})"))
+        if sl.subSymbol():
+            _symbol_na_szarosc(sl.subSymbol())
+
+
+def na_szarosc(proj):
+    """Wszystkie warstwy projektu w skali szarości: podkłady, symbole (także w legendzie) i etykiety."""
+    for lyr in proj.mapLayers().values():
+        if isinstance(lyr, QgsRasterLayer):
+            lyr.hueSaturationFilter().setGrayscaleMode(QgsHueSaturationFilter.GrayscaleLuminosity)
+            continue
+        # symbole zwracane przez renderer to te same obiekty, które rysuje – zmiana działa w miejscu
+        for sym in lyr.renderer().symbols(QgsRenderContext()):
+            _symbol_na_szarosc(sym)
+        if isinstance(lyr.labeling(), QgsVectorLayerSimpleLabeling):
+            s = lyr.labeling().settings()
+            fmt = s.format()
+            fmt.setColor(szary(fmt.color()))
+            s.setFormat(fmt)
+            lyr.setLabeling(QgsVectorLayerSimpleLabeling(s))
+
+
 def gpkg_layers(gpkg):
     ds = ogr.Open(gpkg)
     return {ds.GetLayer(i).GetName() for i in range(ds.GetLayerCount())} if ds else set()
 
 
-def zbuduj_projekt(qgz, gpkg, names, topo10k, cieniowanie, view_box, title):
+def zbuduj_projekt(qgz, gpkg, names, topo10k, cieniowanie, view_box, title, czarno_biale=False):
     """names: warstwy GeoPackage magazynu wybrane do projektu; magazyn zawiera też warstwy innych obszarów."""
     proj = QgsProject.instance()
     proj.clear()
@@ -411,6 +449,8 @@ def zbuduj_projekt(qgz, gpkg, names, topo10k, cieniowanie, view_box, title):
         lyr.resampleFilter().setMaxOversampling(1.0)
         add(lyr, "Podkład", visible=False)
     add(QgsRasterLayer(wms_uri(OTM_PARAMS), OTM_NAME, "wms"), "Podkład", visible=False)
+    if czarno_biale:
+        na_szarosc(proj)
 
     proj.viewSettings().setDefaultViewExtent(QgsReferencedRectangle(QgsRectangle(*view_box), proj.crs()))
     if not proj.write(qgz):

@@ -134,6 +134,7 @@ class Zadanie:
     dpi: int = 300
     uzyj_pobranych: bool = True
     legenda: str = None       # None albo klucz z POLOZENIA_LEGENDY
+    czarno_biale: bool = False
 
     @property
     def z_10k(self):
@@ -155,7 +156,7 @@ class Zadanie:
         return {"folder": self.folder, "nazwa": self.nazwa, "rog1": list(self.p1), "rog2": list(self.p2),
                 "arkusze": self.arkusze, "zestawy": [{"skala": s, "format": p} for s, p in self.zestawy],
                 "warstwy": sorted(self.warstwy), "podklad": self.podklad, "dpi": self.dpi,
-                "uzyj_pobranych": self.uzyj_pobranych, "legenda": self.legenda}
+                "uzyj_pobranych": self.uzyj_pobranych, "legenda": self.legenda, "czarno_biale": self.czarno_biale}
 
 
 def _punkt(v):
@@ -220,7 +221,7 @@ def zadanie_ze_slownika(d):
     if legenda is not None and legenda not in POLOZENIA_LEGENDY:
         raise ValueError(f"nieznane położenie legendy: {legenda} (dozwolone: {', '.join(POLOZENIA_LEGENDY)})")
     return Zadanie(folder, nazwa, p1, p2, arkusze, zestawy, warstwy, podklad, dpi,
-                   bool(d.get("uzyj_pobranych", True)), legenda)
+                   bool(d.get("uzyj_pobranych", True)), legenda, bool(d.get("czarno_biale", False)))
 
 
 # --- plan ----------------------------------------------------------------------------------------
@@ -352,6 +353,8 @@ def opis(z, plan):
         else:
             extra = ", przy zestawach osobna kartka" if plan.sets else ""
         lines.append(f"Legenda: {POLOZENIA_LEGENDY[z.legenda]}{extra}")
+    if z.czarno_biale:
+        lines.append("Wydruki czarno-białe (skala szarości)")
     lines.append(f"Wydruki: {plan.liczba_pdf(z.podklad, z.legenda)} plików PDF, {z.dpi} dpi, "
                  f"eksport ok. {plan.czas_eksportu(z.podklad)[z.dpi]} min")
     return lines
@@ -465,14 +468,14 @@ def wykonaj(z, plan):
     import wydruki
     qgz = z.qgz
     proj = projekt.zbuduj_projekt(qgz, mag.gpkg, magazyn.warstwy_gpkg(plan.need), mag.vrt if with_10k else None,
-                                  "cieniowanie" in z.warstwy, plan.box, z.nazwa)
+                                  "cieniowanie" in z.warstwy, plan.box, z.nazwa, z.czarno_biale)
     print(f"  Projekt: {qgz}")
     # wcześniejsze wydruki zostają; nadpisywane są tylko pliki o tej samej nazwie
     done = wydruki.generuj(proj, plan.files, plan.sets, out_dir, slug, z.nazwa,
                            attribution(complete | ({"cieniowanie"} & z.warstwy), stan),
                            "siatka" in z.warstwy, "siatka_geo" in z.warstwy,
                            [b for b, on in ((projekt.TOPO_NAME, with_scale), (projekt.TOPO10K_NAME, with_10k)) if on],
-                           z.dpi, z.legenda)
+                           z.dpi, z.legenda, z.czarno_biale)
 
     header("Gotowe")
     print(f"  {len(done)} plików PDF w {os.path.join(out_dir, 'wydruki')}")

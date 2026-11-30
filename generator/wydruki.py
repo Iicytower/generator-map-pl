@@ -108,7 +108,7 @@ def add_grid(mp, scale):
     mp.grids().addGrid(grid)
 
 
-def add_graticule(mp, scale):
+def add_graticule(mp, scale, czarno_biale=False):
     """Siatka kartograficzna: południki i równoleżniki co pełne minuty, opisy w stopniach i minutach."""
     minutes = next((m for m in (1, 2, 5, 10, 15, 30) if m * 1852 * 1000 / scale >= 35), 60)
     grid = QgsLayoutItemMapGrid("Siatka kartograficzna", mp)
@@ -116,11 +116,16 @@ def add_graticule(mp, scale):
     grid.setIntervalX(minutes / 60)
     grid.setIntervalY(minutes / 60)
     grid.setStyle(QgsLayoutItemMapGrid.Solid)
-    grid.setLineSymbol(QgsLineSymbol.createSimple({"line_color": "30,60,150,150", "line_width": "0.15"}))
+    if czarno_biale:
+        # bez koloru siatkę kartograficzną odróżnia od kilometrowej tylko przerywana linia
+        grid.setLineSymbol(QgsLineSymbol.createSimple({"line_color": "60,60,60,150", "line_width": "0.15",
+                                                       "line_style": "dash"}))
+    else:
+        grid.setLineSymbol(QgsLineSymbol.createSimple({"line_color": "30,60,150,150", "line_width": "0.15"}))
     grid.setAnnotationEnabled(True)
     grid.setAnnotationFormat(QgsLayoutItemMapGrid.DegreeMinute)
     grid.setAnnotationPrecision(0)
-    grid.setAnnotationTextFormat(text_format(6, color="#1e3c96"))
+    grid.setAnnotationTextFormat(text_format(6, color="#303030" if czarno_biale else "#1e3c96"))
     for side in (QgsLayoutItemMapGrid.Left, QgsLayoutItemMapGrid.Right, QgsLayoutItemMapGrid.Top,
                  QgsLayoutItemMapGrid.Bottom):
         grid.setAnnotationPosition(QgsLayoutItemMapGrid.InsideMapFrame, side)
@@ -223,7 +228,8 @@ def legend_item(layout, proj, layers, extent, scale, k=1.0):
             st.setFont(font(size * k, bold))
     leg.rstyle(QgsLegendStyle.Title).setMargin(QgsLegendStyle.Bottom, 2 * k)
     leg.rstyle(QgsLegendStyle.Subgroup).setMargin(QgsLegendStyle.Top, 2 * k)
-    leg.setSymbolWidth(6 * k)
+    # wzór szlaku (kreska + przerwa do ok. 5,6 mm) musi się zmieścić w próbce co najmniej raz
+    leg.setSymbolWidth(10 * k)
     leg.setSymbolHeight(3.5 * k)
     leg.setBoxSpace(0)
     leg.setBackgroundEnabled(False)
@@ -264,7 +270,7 @@ def add_legend(layout, proj, mp, layers, sheet, map_w, map_h, corner, bottom_gap
     add_scale_items(layout, mp, sheet.scale, map_w, bx, by + pad + lh)
 
 
-def build_layout(proj, sheet, name, area_name, basemap, attribution, grid, grid_geo, legenda):
+def build_layout(proj, sheet, name, area_name, basemap, attribution, grid, grid_geo, legenda, czarno_biale=False):
     W, H = sheet.size
     m = sheet.margin
     layout = QgsPrintLayout(proj)
@@ -289,7 +295,7 @@ def build_layout(proj, sheet, name, area_name, basemap, attribution, grid, grid_
     if grid:
         add_grid(mp, sheet.scale)
     if grid_geo:
-        add_graticule(mp, sheet.scale)
+        add_graticule(mp, sheet.scale, czarno_biale)
 
     small = sheet.paper == "A4" or (sheet.paper == "A3" and sheet.orientation == "portrait")
     if sheet.kind == "single":
@@ -440,9 +446,11 @@ def set_fname(slug, ts):
     return f"{slug}_zestaw{ts.sheets[0].set_nr}_{ts.rows * ts.cols}x{ts.paper}_1-{ts.scale}"
 
 
-def generuj(proj, plan, sets, out_dir, slug, area_name, attribution, grid, grid_geo, basemaps, dpi, legenda):
+def generuj(proj, plan, sets, out_dir, slug, area_name, attribution, grid, grid_geo, basemaps, dpi, legenda,
+            czarno_biale=False):
     """plan: lista (nazwa pliku bez rozszerzenia, Sheet); sets: zestawy kartek; basemaps: podkłady, dla których
-    powstają warianty wydruków; legenda: None, róg arkusza albo LEGENDA_KARTKA.
+    powstają warianty wydruków; legenda: None, róg arkusza albo LEGENDA_KARTKA; czarno_biale: tylko do siatki
+    kartograficznej i nazw plików – warstwy projektu są już w skali szarości.
     Przy legendzie na osobnej kartce każdy arkusz i każdy zestaw to jeden PDF z kartką legendy na końcu.
     Zwraca listę zapisanych PDF."""
     lm = proj.layoutManager()
@@ -453,20 +461,23 @@ def generuj(proj, plan, sets, out_dir, slug, area_name, attribution, grid, grid_
     for folder, sfx, basemap in VARIANTS:
         if basemap not in basemaps:
             continue
+        # osobna nazwa, żeby nie nadpisać kolorowych wydruków tego samego obszaru
+        sfx += "_cz-b" if czarno_biale else ""
 
         def add(layout):
             lm.addLayout(layout)
             return layout
 
         def title(fname):
-            return fname.replace("_", " ") + (" – podkład 1:10 000" if sfx else "")
+            return (fname.replace("_", " ") + (" – podkład 1:10 000" if basemap == TOPO10K_NAME else "")
+                    + (" – czarno-biały" if czarno_biale else ""))
 
         def path(fname):
             return os.path.join(out_dir, "wydruki", folder, f"{fname}{sfx}.pdf")
 
         def page(fname, sheet):
             return add(build_layout(proj, sheet, title(fname), area_name, basemap, attribution, grid, grid_geo,
-                                    legenda))
+                                    legenda, czarno_biale))
 
         for fname, sheet in plan:
             if sheet.kind == "tile" and kartka:

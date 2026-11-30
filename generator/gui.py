@@ -143,6 +143,8 @@ class Okno(QWidget):
         self.dpi.addItem(f"600 dpi – ostrzejszy podkład, pliki ok. {zd.SIZE_600}× większe", 600)
         self.uzyj.toggled.connect(self.odswiez)
         self.dpi.currentIndexChanged.connect(self.odswiez)
+        self.czarno_biale = QCheckBox("Wydruki czarno-białe (cała mapa w skali szarości)")
+        self.czarno_biale.toggled.connect(self.odswiez)
         self.legenda = QCheckBox("Legenda ze skalą – w rogu mapy albo na osobnej kartce A4 w tym samym PDF")
         self.rog_legendy = QComboBox()
         for key, label in zd.POLOZENIA_LEGENDY.items():
@@ -155,6 +157,7 @@ class Okno(QWidget):
         f.addRow(self.uzyj)
         f.addRow("Podkład:", self.podklad)
         f.addRow("Rozdzielczość:", self.dpi)
+        f.addRow(self.czarno_biale)
         f.addRow(self.legenda)
         f.addRow("Położenie legendy:", self.rog_legendy)
 
@@ -264,6 +267,7 @@ class Okno(QWidget):
             "warstwy": keys, "podklad": self.podklad.currentData(), "dpi": self.dpi.currentData(),
             "uzyj_pobranych": self.uzyj.isChecked(),
             "legenda": self.rog_legendy.currentData() if self.legenda.isChecked() else None,
+            "czarno_biale": self.czarno_biale.isChecked(),
         }
 
     def wypelnij(self, d):
@@ -291,6 +295,8 @@ class Okno(QWidget):
             self.podklad.setCurrentIndex(max(0, self.podklad.findData(d["podklad"])))
         if d.get("dpi"):
             self.dpi.setCurrentIndex(max(0, self.dpi.findData(int(d["dpi"]))))
+        if "czarno_biale" in d:
+            self.czarno_biale.setChecked(bool(d["czarno_biale"]))
         if "legenda" in d:
             self.legenda.setChecked(bool(d["legenda"]))
             if d["legenda"]:

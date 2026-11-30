@@ -206,6 +206,7 @@ def interaktywnie(tak):
     if ask_yn("  Dodać legendę? (w rogu arkusza razem ze skalą albo na osobnej kartce A4 w tym samym PDF)", False):
         print("  " + ", ".join(f"{k} – {v}" for k, v in zd.POLOZENIA_LEGENDY.items()))
         z.legenda = ask_parsed("  Położenie legendy [lg]: ", parse_rog, "lg")
+    z.czarno_biale = ask_yn("  Wydruki czarno-białe (cała mapa w skali szarości)?", False)
     est = plan.czas_eksportu(z.podklad)
     print(f"  Wydruki: {plan.liczba_pdf(z.podklad, z.legenda)} plików PDF")
     print(f"  Rozdzielczość: 300 dpi – eksport ok. {est[300]} min; 600 dpi – ostrzejszy podkład, "
@@ -255,6 +256,8 @@ def argumenty():
                         ", ".join(f"{k} – {v}" for k, v in zd.POLOZENIA_LEGENDY.items()) +
                         " (domyślnie lg); przy rogu zestawy dostają osobny PDF z legendą, przy kartce każdy zestaw "
                         "to jeden PDF z kartkami mapy i legendą")
+    p.add_argument("--czarno-biale", action="store_true",
+                   help="wydruki czarno-białe: cała mapa w skali szarości (pliki z dopiskiem _cz-b)")
     p.add_argument("--pobierz-od-nowa", action="store_true",
                    help="pobierz dane zasięgu od nowa zamiast brać je z magazynu")
     p.add_argument("--magazyn", metavar="FOLDER", help="folder magazynu pobranych danych (zapamiętywany; "
@@ -286,6 +289,8 @@ def bez_pytan(args):
         d["warstwy"] = [k.strip() for k in args.warstwy.split(",") if k.strip()]
     if args.pobierz_od_nowa:
         d["uzyj_pobranych"] = False
+    if args.czarno_biale:
+        d["czarno_biale"] = True
     if not d.get("folder"):
         d["folder"] = ask_folder()
     try:
