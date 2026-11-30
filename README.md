@@ -306,3 +306,7 @@ Drukuj w **rzeczywistym rozmiarze (100%)** i wyłącz opcję „dopasuj do stron
 - Szlaki, wody, źródła, drogi, koleje, mosty i wały, granice, budynki, zabudowa, miejscowości, nazwy terenowe, lasy, pola, łąki, bagna i piaski, szczyty, skały, cmentarze, obiekty orientacyjne, punkty: © współtwórcy OpenStreetMap (licencja ODbL)
 
 Informacja o źródłach jest wydrukowana na każdej mapie.
+
+## Licencja
+
+Program jest wolnym oprogramowaniem na licencji [GNU GPL w wersji 3 lub późniejszej](LICENSE) (GPL-3.0-or-later). Licencja dotyczy kodu programu; dane na mapach mają licencje swoich źródeł (patrz wyżej).
