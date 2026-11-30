@@ -1,4 +1,4 @@
-"""Pobieranie danych (GDOŚ, Bank Danych o Lasach, OpenStreetMap, podkład GUGiK 1:10 000) do GeoPackage magazynu.
+"""Pobieranie danych (GDOŚ, Bank Danych o Lasach, OpenStreetMap, podkłady GUGiK w kaflach) do magazynu.
 
 Każdy obiekt dostaje zrodlo_id ze źródła: ponowne pobranie tego samego obiektu (np. z sąsiedniego kwadratu)
 zastępuje go zamiast dublować. Obiekty nie są przycinane – w mozaice przycięte wielokąty miałyby sztuczne krawędzie.
@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 from osgeo import gdal, ogr
 
@@ -374,20 +375,54 @@ def pobierz_osm(keys, ll, raw, gpkg):
         print(f"    {name}: {cnt}")
 
 
-# --- podkład 1:10 000 ----------------------------------------------------------------------------
+# --- podkłady w kaflach magazynu ----------------------------------------------------------------
 
-TILE_M = 512 * 2.645838625  # bok kafla poziomu EPSG:2180:9 w metrach
+TILE_M = 512 * 2.645838625  # bok kafla poziomu EPSG:2180:9 mapy topograficznej w metrach
 
 
-def pobierz_10k(box, out):
-    """Kafel magazynu: prostokąt box (wyrównany do siatki pikseli źródła) jako GeoTIFF z piramidami."""
+def pobierz_kafel(wms, box, out, jakosc, piramidy):
+    """Kafel magazynu: prostokąt box (wyrównany do siatki pikseli źródła) z definicji GDAL WMS jako GeoTIFF
+    z piramidami."""
     tmp = out + ".tmp.tif"
-    gdal.Translate(tmp, os.path.join(HERE, "topo_10k_wms.xml"), projWin=[box[0], box[3], box[2], box[1]],
-                   creationOptions=["TILED=YES", "COMPRESS=JPEG", "JPEG_QUALITY=90", "PHOTOMETRIC=YCBCR",
-                                    "BIGTIFF=IF_SAFER"])
+    delays = [10, 30, 60]
+    for attempt in range(len(delays) + 1):
+        try:
+            gdal.Translate(tmp, os.path.join(HERE, wms), projWin=[box[0], box[3], box[2], box[1]],
+                           creationOptions=["TILED=YES", "COMPRESS=JPEG", f"JPEG_QUALITY={jakosc}",
+                                            "PHOTOMETRIC=YCBCR", "BIGTIFF=IF_SAFER"])
+            break
+        except RuntimeError as e:
+            # serwer GUGiK co jakiś czas zrywa połączenia TLS przy wielu kaflach naraz
+            if attempt == len(delays):
+                raise
+            print(f"    serwer niedostępny ({str(e).splitlines()[0][:120]}), ponawiam za {delays[attempt]} s…")
+            time.sleep(delays[attempt])
     ds = gdal.Open(tmp, gdal.GA_Update)
     gdal.SetConfigOption("COMPRESS_OVERVIEW", "JPEG")
     gdal.SetConfigOption("PHOTOMETRIC_OVERVIEW", "YCBCR")
-    ds.BuildOverviews("AVERAGE", [2, 4, 8, 16, 32])
+    ds.BuildOverviews("AVERAGE", list(piramidy))
     ds = None
     os.replace(tmp, out)
+
+
+# --- BDOT10k --------------------------------------------------------------------------------------
+
+BDOT_WMS = "https://mapy.geoportal.gov.pl/wss/service/pub/guest/kompozycja_BDOT10k_WMS/MapServer/WMSServer"
+
+
+def warstwy_bdot():
+    """Nazwy warstw kompozycji BDOT10k w kolejności rysowania. Usługa nie ma jednej warstwy zbiorczej."""
+    ns = {"w": "http://www.opengis.net/wms"}
+    root = ET.fromstring(http(BDOT_WMS, {"SERVICE": "WMS", "REQUEST": "GetCapabilities"}, timeout=60))
+    names = []
+
+    def walk(lyr):
+        kids = lyr.findall("w:Layer", ns)
+        name = lyr.find("w:Name", ns)
+        if not kids and name is not None:
+            names.append(name.text)
+        for k in kids:
+            walk(k)
+
+    walk(root.find("w:Capability/w:Layer", ns))
+    return names

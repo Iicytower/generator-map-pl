@@ -15,6 +15,7 @@ except ImportError:
 
 import geo
 import magazyn
+import podklady as pk
 import zadanie as zd
 from warstwy import OPCJE
 
@@ -69,12 +70,6 @@ def parse_name(text):
 def parse_rog(text):
     if text.strip().lower() not in zd.POLOZENIA_LEGENDY:
         raise ValueError(f"wpisz jedno z: {', '.join(zd.POLOZENIA_LEGENDY)}")
-    return text.strip().lower()
-
-
-def parse_podklad(text):
-    if text.strip().lower() not in zd.PODKLADY:
-        raise ValueError(f"wpisz jedno z: {', '.join(zd.PODKLADY)}")
     return text.strip().lower()
 
 
@@ -145,6 +140,24 @@ def ask_products(box):
     return papers, sets
 
 
+def ask_podklady(plan, selected):
+    header("Podkłady wydruków (każdy to osobny komplet PDF)")
+    while True:
+        for i, p in enumerate(pk.PODKLADY, 1):
+            print(f"    {i}. [{'x' if p.key in selected else ' '}] {zd.opis_podkladu(plan, p.key)}")
+        a = ask("Numery do włączenia/wyłączenia (np. 1 3) albo Enter, aby zatwierdzić: ")
+        if not a:
+            if selected:
+                return [p.key for p in pk.PODKLADY if p.key in selected]
+            print("  ! Wybierz co najmniej jeden podkład.")
+            continue
+        for tok in a.replace(",", " ").split():
+            if tok.isdigit() and 1 <= int(tok) <= len(pk.PODKLADY):
+                selected ^= {pk.PODKLADY[int(tok) - 1].key}
+            else:
+                print(f"  ! Pomijam „{tok}”")
+
+
 def ask_layers(selected):
     header("Warstwy")
     while True:
@@ -197,18 +210,14 @@ def interaktywnie(tak):
     if plan.need:
         print(f"  {zd.opis_danych(z, plan)}")
 
-    print("  Podkład 1:10 000 (wygląd jak przy dużym przybliżeniu): "
-          + ("w magazynie" if plan.have_10k else f"do pobrania – {zd.opis_10k(plan)}"))
-    print("  " + ", ".join(f"{k} – {v}" for k, v in zd.PODKLADY.items()))
-    default = "oba" if plan.have_10k else "skala"
-    z.podklad = ask_parsed(f"  Podkład wydruków [{default}]: ", parse_podklad, default)
+    z.podklady = ask_podklady(plan, {"skala"} | ({"10k"} if not plan.brak_kafli[magazyn.TOPO10K] else set()))
 
     if ask_yn("  Dodać legendę? (w rogu arkusza razem ze skalą albo na osobnej kartce A4 w tym samym PDF)", False):
         print("  " + ", ".join(f"{k} – {v}" for k, v in zd.POLOZENIA_LEGENDY.items()))
         z.legenda = ask_parsed("  Położenie legendy [lg]: ", parse_rog, "lg")
     z.czarno_biale = ask_yn("  Wydruki czarno-białe (cała mapa w skali szarości)?", False)
-    est = plan.czas_eksportu(z.podklad)
-    print(f"  Wydruki: {plan.liczba_pdf(z.podklad, z.legenda)} plików PDF")
+    est = plan.czas_eksportu(z.podklady)
+    print(f"  Wydruki: {plan.liczba_pdf(z.podklady, z.legenda)} plików PDF")
     print(f"  Rozdzielczość: 300 dpi – eksport ok. {est[300]} min; 600 dpi – ostrzejszy podkład, "
           f"pliki ok. {zd.SIZE_600}× większe, eksport ok. {est[600]} min.\n"
           "  Przy 600 dpi wariant wg skali dostaje dokładniejszą mapę GUGiK (inny wygląd niż przy 300 dpi).")
@@ -247,9 +256,9 @@ def argumenty():
                         "można podać kilka razy")
     p.add_argument("--warstwy", metavar="KLUCZE", help="warstwy oddzielone przecinkami (lista: --lista-warstw); "
                                                        "domyślnie jak przy ostatnim uruchomieniu albo domyślne")
-    p.add_argument("--podklad", choices=tuple(zd.PODKLADY),
-                   help="podkład wydruków: " + ", ".join(f"{k} – {v}" for k, v in zd.PODKLADY.items()) +
-                        " (domyślnie skala)")
+    p.add_argument("--podklad", metavar="KLUCZE",
+                   help="podkłady wydruków oddzielone przecinkami, każdy to osobny komplet PDF: " +
+                        ", ".join(f"{p.key} – {p.label}" for p in pk.PODKLADY) + " (domyślnie skala)")
     p.add_argument("--dpi", type=int, choices=(300, 600), help="rozdzielczość wydruków (domyślnie 300)")
     p.add_argument("--legenda", nargs="?", const="lg", choices=tuple(zd.POLOZENIA_LEGENDY),
                    help="legenda ze skalą: " +
@@ -277,7 +286,7 @@ def bez_pytan(args):
         with open(args.zadanie, encoding="utf-8") as f:
             d = json.load(f)
     for key, val in (("folder", args.wyniki), ("nazwa", args.nazwa), ("rog1", args.rog1), ("rog2", args.rog2),
-                     ("arkusze", args.arkusz), ("dpi", args.dpi), ("podklad", args.podklad),
+                     ("arkusze", args.arkusz), ("dpi", args.dpi), ("podklady", args.podklad),
                      ("legenda", args.legenda)):
         if val is not None:
             d[key] = val

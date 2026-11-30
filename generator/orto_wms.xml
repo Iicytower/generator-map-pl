@@ -1,0 +1,25 @@
+<GDAL_WMS>
+  <!-- Ortofotomapa GUGiK, poziom EPSG:2180:12 (1,32 m/px), siatka kafli jak w mapie topograficznej -->
+  <Service name="TMS">
+    <ServerUrl>https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMTS/StandardResolution?service=WMTS&amp;request=GetTile&amp;version=1.0.0&amp;layer=ORTOFOTOMAPA&amp;style=default&amp;format=image/jpeg&amp;TileMatrixSet=EPSG:2180&amp;TileMatrix=EPSG:2180:12&amp;TileRow=${y}&amp;TileCol=${x}</ServerUrl>
+  </Service>
+  <DataWindow>
+    <UpperLeftX>139285.411904</UpperLeftX>
+    <UpperLeftY>791749.2168319999</UpperLeftY>
+    <LowerRightX>880289.560576</LowerRightX>
+    <LowerRightY>133379.9000959999</LowerRightY>
+    <TileLevel>0</TileLevel>
+    <TileX>58</TileX>
+    <TileY>86</TileY>
+    <SizeX>560128</SizeX>
+    <SizeY>497664</SizeY>
+    <YOrigin>top</YOrigin>
+  </DataWindow>
+  <Projection>EPSG:2180</Projection>
+  <BlockSizeX>512</BlockSizeX>
+  <BlockSizeY>512</BlockSizeY>
+  <BandsCount>3</BandsCount>
+  <MaxConnections>4</MaxConnections>
+  <UserAgent>qgis-map-builder/1.0</UserAgent>
+  <ZeroBlockHttpCodes>204,404</ZeroBlockHttpCodes>
+</GDAL_WMS>

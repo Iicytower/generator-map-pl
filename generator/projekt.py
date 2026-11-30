@@ -1,5 +1,6 @@
 """Budowa projektu QGIS ze stylami z warstw zapisanych w GeoPackage."""
 import os
+import urllib.parse
 
 from osgeo import ogr
 from qgis.core import (
@@ -15,11 +16,9 @@ from qgis.core import (
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QColor, QFont, QPainter, qGray
 
-TOPO_NAME = "Mapa topograficzna (GUGiK)"
-TOPO10K_NAME = "Mapa topograficzna 1:10 000 (GUGiK, kopia lokalna)"
+import pobieranie
+
 SHADE_NAME = "Cieniowanie terenu (GUGiK NMT)"
-OTM_NAME = "OpenTopoMap (alternatywny podkład)"
-BASEMAPS = (TOPO_NAME, TOPO10K_NAME, OTM_NAME)
 
 # Do tej skali widać rowy, drogi leśne oraz nazwy szlaków i punktów
 DETAIL_SCALE = 55000
@@ -35,7 +34,12 @@ SHADE_PARAMS = {
     "format": "image/png", "layers": "Raster", "styles": "",
     "url": "https://mapy.geoportal.gov.pl/wss/service/PZGIK/NMT/GRID1/WMS/ShadedRelief",
 }
-OTM_PARAMS = {"type": "xyz", "zmin": "0", "zmax": "17", "url": "https://tile.opentopomap.org/{z}/{x}/{y}.png"}
+# tilePixelRatio: QGIS dobiera poziom kafli jak dla ekranu, więc napisy na wydruku mają czytelną wielkość
+# (kosztem ostrości); bez tego przy 300 dpi napisy mają ok. 1 mm
+OTM_PARAMS = {"type": "xyz", "zmin": "0", "zmax": "17", "tilePixelRatio": "1",
+              "url": "https://tile.opentopomap.org/{z}/{x}/{y}.png"}
+CYCLOSM_PARAMS = {"type": "xyz", "zmin": "0", "zmax": "20", "tilePixelRatio": "1",
+                  "url": "https://a.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png"}
 
 
 def wms_uri(params):
@@ -43,6 +47,30 @@ def wms_uri(params):
     for k, v in params.items():
         uri.setParam(k, v)
     return bytes(uri.encodedUri()).decode()
+
+
+def bdot_uri():
+    names = pobieranie.warstwy_bdot()
+    # wiele warstw to powtórzone parametry layers i styles; setParam z listą jest dopiero w nowszych QGIS 3.x
+    return (wms_uri({"contextualWMSLegend": "0", "crs": "EPSG:2180", "dpiMode": "7", "featureCount": "10",
+                     "format": "image/png", "url": pobieranie.BDOT_WMS})
+            + "".join(f"&layers={urllib.parse.quote(n)}&styles=" for n in names))
+
+
+def podklad_online(p):
+    """Warstwa podkładu pobieranego przy eksporcie; None, gdy usługa nie odpowiada."""
+    if p.key == "skala":
+        return QgsRasterLayer(wms_uri(TOPO_PARAMS), p.warstwa, "wms")
+    if p.key == "otm":
+        return QgsRasterLayer(wms_uri(OTM_PARAMS), p.warstwa, "wms")
+    if p.key == "cyclosm":
+        return QgsRasterLayer(wms_uri(CYCLOSM_PARAMS), p.warstwa, "wms")
+    if p.key == "bdot":
+        try:
+            return QgsRasterLayer(bdot_uri(), p.warstwa, "wms")
+        except Exception as e:  # niedostępna usługa nie powinna przerywać pozostałych wariantów
+            print(f"    ! BDOT10k niedostępny: {e}")
+    return None
 
 
 def line(color, width, pen=Qt.SolidLine, offset=0.0, alpha=255):
@@ -404,8 +432,9 @@ def gpkg_layers(gpkg):
     return {ds.GetLayer(i).GetName() for i in range(ds.GetLayerCount())} if ds else set()
 
 
-def zbuduj_projekt(qgz, gpkg, names, topo10k, cieniowanie, view_box, title, czarno_biale=False):
-    """names: warstwy GeoPackage magazynu wybrane do projektu; magazyn zawiera też warstwy innych obszarów."""
+def zbuduj_projekt(qgz, gpkg, names, podklady, cieniowanie, view_box, title, czarno_biale=False):
+    """names: warstwy GeoPackage magazynu wybrane do projektu; magazyn zawiera też warstwy innych obszarów.
+    podklady: lista (Podklad, plik VRT z magazynu albo None dla podkładów online); widoczny jest pierwszy."""
     proj = QgsProject.instance()
     proj.clear()
     proj.setTitle(title)
@@ -442,13 +471,18 @@ def zbuduj_projekt(qgz, gpkg, names, topo10k, cieniowanie, view_box, title, czar
             shade.setBlendMode(QPainter.CompositionMode_Multiply)
             shade.renderer().setOpacity(0.35)
         add(shade, "Podkład")
-    add(QgsRasterLayer(wms_uri(TOPO_PARAMS), TOPO_NAME, "wms"), "Podkład")
-    if topo10k:
-        lyr = QgsRasterLayer(topo10k, TOPO10K_NAME, "gdal")
-        # odczyt z piramid zamiast pełnej rozdzielczości – inaczej eksport dużych arkuszy trwa wiele minut
-        lyr.resampleFilter().setMaxOversampling(1.0)
-        add(lyr, "Podkład", visible=False)
-    add(QgsRasterLayer(wms_uri(OTM_PARAMS), OTM_NAME, "wms"), "Podkład", visible=False)
+    first = True
+    for p, vrt in podklady:
+        if not p.warstwa:
+            continue
+        if vrt:
+            lyr = QgsRasterLayer(vrt, p.warstwa, "gdal")
+            # odczyt z piramid zamiast pełnej rozdzielczości – inaczej eksport dużych arkuszy trwa wiele minut
+            lyr.resampleFilter().setMaxOversampling(1.0)
+        else:
+            lyr = podklad_online(p)
+        if lyr is not None and add(lyr, "Podkład", visible=first):
+            first = False
     if czarno_biale:
         na_szarosc(proj)
 

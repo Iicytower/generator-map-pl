@@ -18,6 +18,7 @@ from qgis.PyQt.QtWidgets import (
 
 import geo
 import magazyn
+import podklady as pk
 import zadanie as zd
 from warstwy import OPCJE
 
@@ -129,15 +130,26 @@ class Okno(QWidget):
         box_warstwy = QGroupBox("Warstwy")
         QVBoxLayout(box_warstwy).addWidget(self.warstwy)
 
+        # --- podkłady
+        self.podklady = {}
+        box_podklady = QGroupBox("Podkłady wydruków (każdy zaznaczony to osobny komplet PDF)")
+        v = QVBoxLayout(box_podklady)
+        for p in pk.PODKLADY:
+            cb = QCheckBox(p.label)
+            cb.setChecked(p.key == "skala")
+            cb.toggled.connect(self.odswiez)
+            v.addWidget(cb)
+            self.podklady[p.key] = cb
+        hint = QLabel(f"„Magazyn” – kafle zapisywane w magazynie danych, pobierane raz. BDOT10k: serwer GUGiK "
+                      f"rysuje go tylko w skalach do {geo.fmt_scale(pk.BDOT_MAX_SKALA)} – arkusze i zestawy "
+                      "w mniejszej skali nie dostają tego wariantu. OpenTopoMap i CyclOSM to darmowe serwery "
+                      "społeczności OSM, pobierane tylko przy eksporcie.")
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+
         # --- opcje
         self.uzyj = QCheckBox("Użyj danych z magazynu (pobierz tylko brakujące kwadraty)")
         self.uzyj.setChecked(True)
-        self.podklad = QComboBox()
-        for key, label in (("skala", "dobrany do skali wydruku"),
-                           ("10k", "1:10 000 (wygląd jak przy dużym przybliżeniu)"),
-                           ("oba", "oba warianty (dwa komplety wydruków)")):
-            self.podklad.addItem(label, key)
-        self.podklad.currentIndexChanged.connect(self.odswiez)
         self.dpi = QComboBox()
         self.dpi.addItem("300 dpi", 300)
         self.dpi.addItem(f"600 dpi – ostrzejszy podkład, pliki ok. {zd.SIZE_600}× większe", 600)
@@ -155,7 +167,6 @@ class Okno(QWidget):
         box_opcje = QGroupBox("Opcje")
         f = QFormLayout(box_opcje)
         f.addRow(self.uzyj)
-        f.addRow("Podkład:", self.podklad)
         f.addRow("Rozdzielczość:", self.dpi)
         f.addRow(self.czarno_biale)
         f.addRow(self.legenda)
@@ -197,7 +208,7 @@ class Okno(QWidget):
 
         form = QWidget()
         v = QVBoxLayout(form)
-        for w in (box_obszar, box_ark, box_zes, box_warstwy, box_opcje, box_mag, box_pods):
+        for w in (box_obszar, box_ark, box_zes, box_warstwy, box_podklady, box_opcje, box_mag, box_pods):
             v.addWidget(w)
         v.addStretch()
         scroll = QScrollArea()
@@ -264,7 +275,8 @@ class Okno(QWidget):
             "rog1": self.rog1.text(), "rog2": self.rog2.text(),
             "arkusze": [p for p, cb in self.arkusze.items() if cb.isChecked()],
             "zestawy": [self.zestawy.item(i).data(ROLE) for i in range(self.zestawy.count())],
-            "warstwy": keys, "podklad": self.podklad.currentData(), "dpi": self.dpi.currentData(),
+            "warstwy": keys, "podklady": [k for k, cb in self.podklady.items() if cb.isChecked()],
+            "dpi": self.dpi.currentData(),
             "uzyj_pobranych": self.uzyj.isChecked(),
             "legenda": self.rog_legendy.currentData() if self.legenda.isChecked() else None,
             "czarno_biale": self.czarno_biale.isChecked(),
@@ -291,8 +303,12 @@ class Okno(QWidget):
             self.ustaw_warstwy(set(d["warstwy"]))
         if "uzyj_pobranych" in d:
             self.uzyj.setChecked(bool(d["uzyj_pobranych"]))
-        if d.get("podklad"):
-            self.podklad.setCurrentIndex(max(0, self.podklad.findData(d["podklad"])))
+        if d.get("podklady") is not None or d.get("podklad"):
+            keys = pk.normalizuj(d["podklady"] if d.get("podklady") is not None else d["podklad"])
+            for k, cb in self.podklady.items():
+                cb.blockSignals(True)
+                cb.setChecked(k in keys)
+                cb.blockSignals(False)
         if d.get("dpi"):
             self.dpi.setCurrentIndex(max(0, self.dpi.findData(int(d["dpi"]))))
         if "czarno_biale" in d:

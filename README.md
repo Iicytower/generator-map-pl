@@ -10,7 +10,7 @@ Program działa na Windowsie i Linuksie i ma trzy wersje:
 
 Na mapach mogą się znaleźć:
 
-- mapa topograficzna GUGiK jako podkład,
+- podkład do wyboru: mapa topograficzna GUGiK (dobrana do skali albo 1:10 000), ortofotomapa, BDOT10k, OpenTopoMap, CyclOSM albo bez podkładu – każdy wybrany to osobny komplet PDF (patrz *Podkłady*),
 - szlaki turystyczne (piesze, rowerowe, konne, narciarskie) i ścieżki dydaktyczne,
 - obszary programu „Zanocuj w lesie” i baza noclegowa Lasów Państwowych,
 - rzeki, strumienie, rowy, jeziora i stawy,
@@ -35,7 +35,7 @@ Na mapach mogą się znaleźć:
 
    - **Linux (pakiety dystrybucji):** zainstaluj QGIS 3.x razem z modułem Pythona, np. w Debianie i Ubuntu pakiety `qgis` i `python3-qgis`. Jeśli są dostępne obie instalacje, program użyje tej z pakietów.
 2. **Połączenie z internetem.** Dane i podkłady mapowe są pobierane w trakcie pracy.
-3. **Wolne miejsce na dysku:** zwykle kilkadziesiąt do kilkuset MB w magazynie danych (patrz *Magazyn pobranych danych*). Przy podkładzie 1:10 000 i dużym obszarze może to być ponad 1 GB. Program pokazuje szacowany rozmiar, zanim cokolwiek pobierze.
+3. **Wolne miejsce na dysku:** zwykle kilkadziesiąt do kilkuset MB w magazynie danych (patrz *Magazyn pobranych danych*). Przy podkładzie 1:10 000 albo ortofotomapie i dużym obszarze może to być ponad 1 GB. Program pokazuje szacowany rozmiar, zanim cokolwiek pobierze.
 4. **Czas:** przygotowanie kompletu map trwa od kilku minut do ponad godziny. Zależy to od wielkości obszaru, liczby kartek i wybranej rozdzielczości.
 
 Nie trzeba nic programować.
@@ -67,7 +67,7 @@ W oknie:
 
 1. **Obszar:** podaj nazwę i dwa przeciwległe rogi prostokąta. Rozwijana lista nazw pokazuje obszary wygenerowane wcześniej w folderze zapisu. Wybranie obszaru z listy wczytuje jego prostokąt i warstwy.
 2. **Pojedyncze arkusze i zestawy kartek:** zaznacz formaty arkuszy albo dodaj zestawy do sklejenia (skala i format kartek, potem **Dodaj**). Pod spodem od razu widać dobraną skalę albo liczbę kartek.
-3. **Warstwy i opcje:** zaznacz warstwy, wybierz rozdzielczość, podkład (dobrany do skali, 1:10 000 albo oba) i legendę (w którym rogu arkusza ma się znaleźć albo czy ma być na osobnej kartce A4).
+3. **Warstwy, podkłady i opcje:** zaznacz warstwy i podkłady (każdy zaznaczony podkład to osobny komplet PDF), wybierz rozdzielczość i legendę (w którym rogu arkusza ma się znaleźć albo czy ma być na osobnej kartce A4).
 4. **Magazyn danych:** folder, w którym program trzyma pobrane dane, zajmowane miejsce oraz przyciski **Wyczyść dane tego obszaru…** i **Wyczyść cały magazyn…**.
 5. **Podsumowanie** pokazuje zasięg danych, liczbę plików PDF, szacowany czas eksportu oraz to, ile danych trzeba dobrać do magazynu.
 6. Kliknij **Generuj mapy…**. Program zapyta, gdzie zapisać mapy, i zacznie pracę. Przebieg widać w panelu po prawej. Przycisk **Przerwij** zatrzymuje pracę.
@@ -92,7 +92,7 @@ Odpowiadaj na pytania i każdą odpowiedź zatwierdzaj klawiszem Enter.
 - **Pojedyncze arkusze:** formaty A4, A3, A2, A1, A0 w dowolnym połączeniu. Każdy arkusz pokazuje cały obszar, a skalę program dobiera sam.
 - **Zestawy do sklejenia:** podajesz skalę (na przykład `1:25 000`) i format kartek A4 lub A3. Program sam wylicza, ile kartek potrzeba. Kartki mają zakładkę 1 cm, oznaczoną kreskami na marginesie.
 - **Warstwy:** lista z numerami. Wpisanie numeru włącza albo wyłącza warstwę.
-- **Podkład:** `skala` – podkład GUGiK dobrany do skali wydruku, `10k` – bardzo szczegółowy podkład 1:10 000, taki jak przy dużym przybliżeniu, `oba` – dwa komplety map, po jednym z każdym podkładem. Przy podkładzie 1:10 000 program podaje, ile danych trzeba będzie pobrać.
+- **Podkłady:** lista z numerami, jak przy warstwach; każdy zaznaczony podkład to osobny komplet map (patrz *Podkłady*). Przy podkładach zapisywanych w magazynie program podaje, ile danych trzeba będzie pobrać.
 - **Rozdzielczość: 300 albo 600 dpi.** 600 dpi daje ostrzejszy podkład, ale pliki są 3–4 razy większe, a eksport trwa dłużej.
 - **Wydruki czarno-białe:** cała mapa w skali szarości (patrz *Wydruki czarno-białe*).
 - **Legenda:** czy ją dodać i gdzie: w rogu arkusza (`lg` – lewy górny, `pg` – prawy górny, `ld` – lewy dolny, `pd` – prawy dolny) albo `kartka` – na osobnej kartce A4 w tym samym pliku PDF.
@@ -143,7 +143,7 @@ Z argumentami (na Windowsie `mapa.bat` zamiast `./mapa.sh`):
 | `--zestaw SKALA [FORMAT]` | zestaw do sklejenia, np. `--zestaw 1:25000 A3`; format A4 albo A3, domyślnie A3; można podać kilka razy |
 | `--warstwy KLUCZE` | warstwy oddzielone przecinkami; domyślnie takie jak przy ostatnim generowaniu obszaru albo domyślne |
 | `--lista-warstw` | wypisuje klucze warstw i kończy pracę |
-| `--podklad skala\|10k\|oba` | podkład wydruków: dobrany do skali, 1:10 000 albo oba warianty; domyślnie `skala` |
+| `--podklad KLUCZE` | podkłady wydruków oddzielone przecinkami, np. `--podklad skala,orto`: `skala`, `10k`, `orto`, `bdot`, `otm`, `cyclosm`, `brak` (patrz *Podkłady*); domyślnie `skala` |
 | `--dpi 300` albo `--dpi 600` | rozdzielczość wydruków, domyślnie 300 |
 | `--czarno-biale` | wydruki czarno-białe: cała mapa w skali szarości, pliki z dopiskiem `_cz-b` |
 | `--legenda [POŁOŻENIE]` | legenda ze skalą: w rogu mapy `lg`, `pg`, `ld`, `pd` (domyślnie `lg`) albo `kartka` – na osobnej kartce A4 w tym samym PDF (patrz *Legenda*) |
@@ -163,7 +163,7 @@ Przykładowy plik zadania:
  "arkusze": ["A1"],
  "zestawy": [{"skala": "1:25000", "format": "A3"}],
  "warstwy": ["parki_narodowe", "rezerwaty", "szlaki", "wody", "drzewostany", "siatka_geo"],
- "podklad": "skala",
+ "podklady": ["skala", "orto"],
  "dpi": 300,
  "uzyj_pobranych": true,
  "legenda": "pg",
@@ -171,7 +171,27 @@ Przykładowy plik zadania:
 }
 ```
 
-`"legenda"` przyjmuje te same wartości co `--legenda`; `null` albo brak tego pola oznacza mapy bez legendy. `"czarno_biale": true` daje wydruki w skali szarości.
+`"podklady"` to lista kluczy jak w `--podklad`. Pliki zadań ze starszej wersji z polem `"podklad"` (`skala`, `10k` albo `oba`) nadal działają. `"legenda"` przyjmuje te same wartości co `--legenda`; `null` albo brak tego pola oznacza mapy bez legendy. `"czarno_biale": true` daje wydruki w skali szarości.
+
+## Podkłady
+
+Każdy zaznaczony podkład daje osobny komplet map we własnym folderze (patrz *Gdzie są gotowe mapy*). Warstwy z danymi, siatki, legenda i cieniowanie są takie same we wszystkich kompletach.
+
+| Klucz | Podkład | Skąd |
+|---|---|---|
+| `skala` | Mapa topograficzna GUGiK dobrana do skali wydruku – im mniejsza skala, tym mniej szczegółów | online, przy eksporcie |
+| `10k` | Mapa topograficzna GUGiK 1:10 000 (wygląd jak przy dużym przybliżeniu), 2,6 m na piksel | magazyn, ok. 0,07 MB/km² |
+| `orto` | Ortofotomapa GUGiK (zdjęcia lotnicze), 1,3 m na piksel | magazyn, ok. 0,14 MB/km², w miastach więcej |
+| `bdot` | Mapa z bazy obiektów topograficznych BDOT10k (GUGiK), rysowana przez serwer dla skali wydruku | online, przy eksporcie |
+| `otm` | OpenTopoMap – styl topograficzny z poziomicami, dane OpenStreetMap | online, przy eksporcie |
+| `cyclosm` | CyclOSM – styl rowerowy, dane OpenStreetMap | online, przy eksporcie |
+| `brak` | Bez podkładu – tylko wybrane warstwy z danymi i cieniowanie; oszczędza tusz | – |
+
+Ograniczenia:
+
+- **BDOT10k** serwer GUGiK rysuje tylko w skalach do 1:47 000. Arkusze i zestawy w mniejszej skali (np. A4 z dużym obszarem) nie dostają tego wariantu – podsumowanie przed startem pokazuje, które zostaną pominięte.
+- **OpenTopoMap i CyclOSM** to darmowe serwery społeczności OpenStreetMap: zasady CyclOSM (takie jak serwerów OpenStreetMap) nie pozwalają pobierać kafli na zapas, a OpenTopoMap działa na małym serwerze. Dlatego nie trafiają do magazynu, a program pobiera tylko kafle potrzebne do wydruku. Kafle są przygotowane do oglądania na ekranie, więc na wydruku program bierze je w niższej rozdzielczości – napisy są czytelne, ale obraz bywa lekko rozmyty. Licencja CC-BY-SA wymaga podania źródła; program dopisuje je na marginesie.
+- Podkłady z magazynu (`10k`, `orto`) pobierają się raz dla każdego kwadratu i potem działają bez dodatkowego pobierania. Jeśli pobieranie się nie uda, program pomija ten wariant i przy następnym uruchomieniu dobiera brakujące kwadraty.
 
 ## Gdzie są gotowe mapy
 
@@ -179,8 +199,7 @@ Wszystko trafia do podfolderu `<nazwa-obszaru>/` w folderze wybranym przed gener
 
 | Folder lub plik | Zawartość |
 |---|---|
-| `wydruki/podklad_wg_skali/` | **Mapy do druku (PDF)** z podkładem GUGiK dobranym do skali, jeśli go wybrano |
-| `wydruki/podklad_10k/` | **Mapy do druku (PDF)** z podkładem 1:10 000, jeśli go wybrano |
+| `wydruki/podklad_wg_skali/`, `wydruki/podklad_10k/`, `wydruki/podklad_orto/`, `wydruki/podklad_bdot10k/`, `wydruki/podklad_opentopomap/`, `wydruki/podklad_cyclosm/`, `wydruki/bez_podkladu/` | **Mapy do druku (PDF)**, osobny folder dla każdego wybranego podkładu |
 | `<nazwa-obszaru>.qgz` | Projekt do otwarcia w QGIS (Projekt → Otwórz), żeby przeglądać mapę na ekranie; korzysta z danych w magazynie |
 | `meta.json` | Prostokąt, warstwy i data danych obszaru – z niego korzysta lista obszarów w oknie |
 | `zadanie.json` | Ustawienia ostatniego generowania; można je wczytać przyciskiem **Wczytaj zadanie…** w oknie albo `--zadanie` |
@@ -191,7 +210,7 @@ Wcześniejsze wydruki zostają, a nadpisywane są tylko pliki o tej samej nazwie
 
 Pobrane dane nie trafiają do folderu obszaru, tylko do wspólnego magazynu: na Linuksie `~/.cache/generator-map-pl`, na Windowsie `%LOCALAPPDATA%\generator-map-pl`. Folder można zmienić w oknie (sekcja **Magazyn danych**) albo argumentem `--magazyn`; program zapamiętuje wybór w `ustawienia.json`.
 
-Magazyn to jedna mapa całej Polski podzielona na kwadraty ok. 11 × 11 km. Program pamięta dla każdej warstwy, które kwadraty już pobrał i kiedy, więc przy kolejnym obszarze – sąsiednim albo nachodzącym na wcześniejszy – pobiera tylko brakujące kwadraty. Podkład 1:10 000 jest zapisywany w kaflach po jednym na kwadrat.
+Magazyn to jedna mapa całej Polski podzielona na kwadraty ok. 11 × 11 km. Program pamięta dla każdej warstwy, które kwadraty już pobrał i kiedy, więc przy kolejnym obszarze – sąsiednim albo nachodzącym na wcześniejszy – pobiera tylko brakujące kwadraty. Podkład 1:10 000 i ortofotomapa są zapisywane w kaflach po jednym na kwadrat.
 
 Czyszczenie:
 

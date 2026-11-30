@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 
 import geo
 import magazyn
+import podklady as pk
 from warstwy import OPCJE, GDOS_LAYERS, OSM_KEYS
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -25,8 +26,6 @@ FORMATY_ZESTAWOW = ("A4", "A3")
 # położenie legendy na pojedynczych arkuszach: w rogu mapy albo na osobnej kartce A4 w tym samym PDF
 ROGI_LEGENDY = {"lg": "lewy górny róg", "pg": "prawy górny róg", "ld": "lewy dolny róg", "pd": "prawy dolny róg"}
 POLOZENIA_LEGENDY = {**ROGI_LEGENDY, geo.LEGENDA_KARTKA: "osobna kartka A4 w tym samym PDF"}
-# podkład wydruków: wariant wg skali, z kopią 1:10 000 albo oba komplety
-PODKLADY = {"skala": "dobrany do skali wydruku", "10k": "1:10 000", "oba": "oba warianty"}
 DUZO_KARTEK = 40
 # względny czas eksportu i rozmiar PDF przy 600 dpi (pomiar: arkusz A3)
 EXPORT_TIME = {300: 1, 600: 2.5}
@@ -130,15 +129,16 @@ class Zadanie:
     arkusze: list = field(default_factory=list)   # pojedyncze arkusze: "A3"…
     zestawy: list = field(default_factory=list)   # zestawy do sklejenia: (skala, "A4"/"A3")
     warstwy: set = field(default_factory=lambda: set(DOMYSLNE_WARSTWY))
-    podklad: str = "skala"    # klucz z PODKLADY
+    podklady: list = field(default_factory=lambda: ["skala"])   # klucze z podklady.PO_KLUCZU
     dpi: int = 300
     uzyj_pobranych: bool = True
     legenda: str = None       # None albo klucz z POLOZENIA_LEGENDY
     czarno_biale: bool = False
 
     @property
-    def z_10k(self):
-        return self.podklad in ("10k", "oba")
+    def kafle(self):
+        """Klucze pokrycia magazynu dla wybranych podkładów zapisywanych w kaflach."""
+        return [pk.PO_KLUCZU[k].magazyn for k in self.podklady if pk.PO_KLUCZU[k].magazyn]
 
     @property
     def slug(self):
@@ -155,7 +155,7 @@ class Zadanie:
     def do_slownika(self):
         return {"folder": self.folder, "nazwa": self.nazwa, "rog1": list(self.p1), "rog2": list(self.p2),
                 "arkusze": self.arkusze, "zestawy": [{"skala": s, "format": p} for s, p in self.zestawy],
-                "warstwy": sorted(self.warstwy), "podklad": self.podklad, "dpi": self.dpi,
+                "warstwy": sorted(self.warstwy), "podklady": self.podklady, "dpi": self.dpi,
                 "uzyj_pobranych": self.uzyj_pobranych, "legenda": self.legenda, "czarno_biale": self.czarno_biale}
 
 
@@ -215,12 +215,13 @@ def zadanie_ze_slownika(d):
     if dpi not in EXPORT_TIME:
         raise ValueError("rozdzielczość musi wynosić 300 albo 600 dpi")
     legenda = d.get("legenda") or None
-    podklad = d.get("podklad") or "skala"
-    if podklad not in PODKLADY:
-        raise ValueError(f"nieznany podkład: {podklad} (dozwolone: {', '.join(PODKLADY)})")
+    # „podklad” z plików zadań sprzed wielokrotnego wyboru podkładów
+    podklady = pk.normalizuj(d["podklady"] if d.get("podklady") is not None else d.get("podklad") or "skala")
+    if not podklady:
+        raise ValueError("wybierz co najmniej jeden podkład")
     if legenda is not None and legenda not in POLOZENIA_LEGENDY:
         raise ValueError(f"nieznane położenie legendy: {legenda} (dozwolone: {', '.join(POLOZENIA_LEGENDY)})")
-    return Zadanie(folder, nazwa, p1, p2, arkusze, zestawy, warstwy, podklad, dpi,
+    return Zadanie(folder, nazwa, p1, p2, arkusze, zestawy, warstwy, podklady, dpi,
                    bool(d.get("uzyj_pobranych", True)), legenda, bool(d.get("czarno_biale", False)))
 
 
@@ -246,7 +247,7 @@ class Plan:
     magazyn: object
     cells: set                # kwadraty magazynu pod zasięgiem danych
     brak: set                 # kwadraty, w których brakuje danych którejś z wybranych warstw
-    brak_10k: int             # kwadraty bez podkładu 1:10 000
+    brak_kafli: dict          # klucz pokrycia podkładu w kaflach -> liczba kwadratów bez niego
     stan: str                 # data najstarszych danych z magazynu w zasięgu albo None
     zapytania_osm: int
 
@@ -254,24 +255,31 @@ class Plan:
     def kompletne(self):
         return not self.brak
 
-    @property
-    def have_10k(self):
-        return self.brak_10k == 0
+    def pominiete(self, key):
+        """Arkusze i zestawy, których podkład nie obejmuje (za mała skala)."""
+        p = pk.PO_KLUCZU[key]
+        return ([s for s in self.singles if not pk.pasuje(p, s.scale)],
+                [ts for ts in self.sets if not pk.pasuje(p, ts.scale)])
 
-    def liczba_pdf(self, podklad, legenda=None):
-        if legenda == geo.LEGENDA_KARTKA:
-            # każdy arkusz i każdy zestaw (wszystkie kartki) to jeden PDF z kartką legendy
-            n = len(self.singles) + len(self.sets)
-        else:
-            # przy legendzie w rogu każdy zestaw dostaje osobny PDF z legendą
-            n = len(self.files) + (len(self.sets) if legenda else 0)
-        return n * (2 if podklad == "oba" else 1)
+    def liczba_pdf(self, podklady, legenda=None):
+        n = 0
+        for key in podklady:
+            p = pk.PO_KLUCZU[key]
+            singles = [s for s in self.singles if pk.pasuje(p, s.scale)]
+            sets = [ts for ts in self.sets if pk.pasuje(p, ts.scale)]
+            if legenda == geo.LEGENDA_KARTKA:
+                # każdy arkusz i każdy zestaw (wszystkie kartki) to jeden PDF z kartką legendy
+                n += len(singles) + len(sets)
+            else:
+                # przy legendzie w rogu każdy zestaw dostaje osobny PDF z legendą
+                n += len(singles) + sum(len(ts.sheets) for ts in sets) + (len(sets) if legenda else 0)
+        return n
 
-    def czas_eksportu(self, podklad):
-        a3_equiv = sum(geo.PAPER[s.paper][0] * geo.PAPER[s.paper][1] / (420 * 297) for _, s in self.files)
-        # z testów: ok. 45 s na arkusz A3 w wariancie wg skali przy 300 dpi, drugi wariant podobnie
-        return {d: max(1, math.ceil(a3_equiv * 45 * EXPORT_TIME[d] * (2 if podklad == "oba" else 1) / 60))
-                for d in EXPORT_TIME}
+    def czas_eksportu(self, podklady):
+        a3_equiv = sum(geo.PAPER[s.paper][0] * geo.PAPER[s.paper][1] / (420 * 297)
+                       for key in podklady for _, s in self.files if pk.pasuje(pk.PO_KLUCZU[key], s.scale))
+        # z testów: ok. 45 s na arkusz A3 w wariancie wg skali przy 300 dpi, inne podkłady podobnie
+        return {d: max(1, math.ceil(a3_equiv * 45 * EXPORT_TIME[d] / 60)) for d in EXPORT_TIME}
 
 
 def przygotuj(z):
@@ -286,7 +294,7 @@ def przygotuj(z):
     keys = magazyn.klucze(need)
     brak = set(cells) if keys and not z.uzyj_pobranych else set().union(*(mag.brakujace(k, cells) for k in keys))
     return Plan(box, singles, sets, file_plan(z.slug, singles, sets), data_box, need, wczytaj_meta(z.out_dir), mag,
-                cells, brak, len(mag.brakujace(magazyn.TOPO10K, cells)), mag.stan(keys, cells),
+                cells, brak, {k: len(mag.brakujace(k, cells)) for k in magazyn.KAFLE}, mag.stan(keys, cells),
                 magazyn.liczba_zapytan_osm(mag, need, cells, not z.uzyj_pobranych))
 
 
@@ -309,9 +317,25 @@ def opis_osm(plan):
             + (" – pobieranie może potrwać kilkanaście minut" if plan.zapytania_osm > 3 else ""))
 
 
-def opis_10k(plan):
-    tiles, mb, minutes = magazyn.szacuj_10k(plan.brak_10k)
-    return f"ok. {tiles} kafli, {mb:.0f} MB, {max(1, math.ceil(minutes))} min pobierania"
+def opis_kafli(plan, key):
+    """Stan podkładu zapisywanego w kaflach magazynu pod zasięgiem danych."""
+    if not plan.brak_kafli[key]:
+        return "w magazynie"
+    tiles, mb, minutes = magazyn.szacuj_kafle(key, plan.brak_kafli[key])
+    return f"do pobrania ok. {tiles} kafli, {mb:.0f} MB, {max(1, math.ceil(minutes))} min pobierania"
+
+
+def opis_podkladu(plan, key):
+    p = pk.PO_KLUCZU[key]
+    text = p.label
+    if p.magazyn:
+        text += f" – {opis_kafli(plan, p.magazyn)}"
+    singles, sets = plan.pominiete(key)
+    if singles or sets:
+        what = [f"arkusz {s.paper} ({geo.fmt_scale(s.scale)})" for s in singles]
+        what += [f"zestaw {ts.sheets[0].set_nr} ({geo.fmt_scale(ts.scale)})" for ts in sets]
+        text += f"; ! pominięte (skala mniejsza niż {geo.fmt_scale(p.max_skala)}): {', '.join(what)}"
+    return text
 
 
 def opis_danych(z, plan):
@@ -342,11 +366,7 @@ def opis(z, plan):
     dane = opis_danych(z, plan)
     if dane:
         lines.append(dane)
-    lines.append(f"Podkład wydruków: {PODKLADY[z.podklad]}")
-    if plan.have_10k:
-        lines.append("Podkład 1:10 000: w magazynie" + ("" if z.z_10k else " (niewybrany)"))
-    else:
-        lines.append(f"Podkład 1:10 000: {'do pobrania' if z.z_10k else 'niewybrany'} – {opis_10k(plan)}")
+    lines += [f"Podkład: {opis_podkladu(plan, k)}" for k in z.podklady]
     if z.legenda:
         if z.legenda == geo.LEGENDA_KARTKA:
             extra = "; każdy zestaw w jednym PDF: kartki mapy i legenda" if plan.sets else ""
@@ -355,8 +375,8 @@ def opis(z, plan):
         lines.append(f"Legenda: {POLOZENIA_LEGENDY[z.legenda]}{extra}")
     if z.czarno_biale:
         lines.append("Wydruki czarno-białe (skala szarości)")
-    lines.append(f"Wydruki: {plan.liczba_pdf(z.podklad, z.legenda)} plików PDF, {z.dpi} dpi, "
-                 f"eksport ok. {plan.czas_eksportu(z.podklad)[z.dpi]} min")
+    lines.append(f"Wydruki: {plan.liczba_pdf(z.podklady, z.legenda)} plików PDF, {z.dpi} dpi, "
+                 f"eksport ok. {plan.czas_eksportu(z.podklady)[z.dpi]} min")
     return lines
 
 
@@ -368,8 +388,8 @@ def do_pobrania_mb(z, plan):
         brak = set(plan.cells) if not z.uzyj_pobranych else set().union(
             *(plan.magazyn.brakujace(k, plan.cells) for k in keys))
         mb += len(brak) * MB_NA_KWADRAT.get(o, MB_NA_KWADRAT_INNE)
-    if z.z_10k:
-        mb += magazyn.szacuj_10k(plan.brak_10k)[1]
+    for k in z.kafle:
+        mb += magazyn.szacuj_kafle(k, plan.brak_kafli[k])[1]
     return mb
 
 
@@ -382,6 +402,9 @@ def wolne_mb(folder):
 def pytania(z, plan):
     """Pytania do potwierdzenia przed startem: (treść, domyślna odpowiedź). Odpowiedź „nie” przerywa generowanie."""
     out = []
+    if not plan.liczba_pdf(z.podklady, z.legenda):
+        out.append(("Żaden wydruk nie pasuje do wybranych podkładów (za mała skala), powstanie tylko projekt QGIS. "
+                    "Kontynuować?", False))
     if os.path.exists(z.qgz):
         out.append((f"Projekt QGIS {z.qgz} już istnieje. Zostanie nadpisany, a zmiany wprowadzone w nim ręcznie "
                     "przepadną. Nadpisać?", False))
@@ -403,8 +426,10 @@ def header(text):
     print(f"\n=== {text} ===")
 
 
-def attribution(keys, date):
-    parts = ["Podkład © GUGiK"]
+def attribution(keys, date, podklad):
+    parts = [podklad.zrodlo] if podklad.zrodlo else []
+    if "cieniowanie" in keys and (not podklad.zrodlo or "GUGiK" not in podklad.zrodlo):
+        parts.append("cieniowanie terenu © GUGiK")
     if keys & set(GDOS_LAYERS):
         parts.append("formy ochrony przyrody: GDOŚ")
     if keys & (BDL_KEYS | DRZEWOSTANY_KEYS):
@@ -451,12 +476,20 @@ def wykonaj(z, plan):
     if not z.uzyj_pobranych and keys:
         print("  usuwanie z magazynu dotychczasowych danych tego zasięgu")
         magazyn.wyczysc(mag, plan.data_box, keys)
-    failed = magazyn.pobierz(mag, plan.need, plan.data_box, z.z_10k, date)
-    with_10k = z.z_10k and not mag.brakujace(magazyn.TOPO10K, plan.cells)
-    with_scale = z.podklad != "10k"
-    if z.z_10k and not with_10k and not with_scale:
+    failed = magazyn.pobierz(mag, plan.need, plan.data_box, z.kafle, date)
+    podklady = []   # (Podklad, plik VRT albo None)
+    for key in z.podklady:
+        p = pk.PO_KLUCZU[key]
+        if not plan.liczba_pdf([key], z.legenda):
+            print(f"  ! {p.label}: żaden wydruk nie mieści się w zakresie skal – pomijam ten podkład")
+            continue
+        if p.magazyn and mag.brakujace(p.magazyn, plan.cells):
+            print(f"  ! {p.label}: niepełne dane w magazynie – pomijam ten podkład")
+            continue
+        podklady.append((p, mag.vrt(p.magazyn) if p.magazyn else None))
+    if not podklady and any(pk.PO_KLUCZU[k].magazyn for k in z.podklady):
         print("  Wydruki powstaną z podkładem dobranym do skali.")
-        with_scale = True
+        podklady = [(pk.PO_KLUCZU["skala"], None)]
     complete = {o for o in plan.need if not any(mag.brakujace(k, plan.cells) for k in magazyn.klucze({o}))}
     stan = mag.stan(magazyn.klucze(complete), plan.cells) or date
     with open(os.path.join(out_dir, "meta.json"), "w", encoding="utf-8") as f:
@@ -467,14 +500,14 @@ def wykonaj(z, plan):
     import projekt
     import wydruki
     qgz = z.qgz
-    proj = projekt.zbuduj_projekt(qgz, mag.gpkg, magazyn.warstwy_gpkg(plan.need), mag.vrt if with_10k else None,
+    proj = projekt.zbuduj_projekt(qgz, mag.gpkg, magazyn.warstwy_gpkg(plan.need), podklady,
                                   "cieniowanie" in z.warstwy, plan.box, z.nazwa, z.czarno_biale)
     print(f"  Projekt: {qgz}")
     # wcześniejsze wydruki zostają; nadpisywane są tylko pliki o tej samej nazwie
+    zrodla = complete | ({"cieniowanie"} & z.warstwy)
     done = wydruki.generuj(proj, plan.files, plan.sets, out_dir, slug, z.nazwa,
-                           attribution(complete | ({"cieniowanie"} & z.warstwy), stan),
                            "siatka" in z.warstwy, "siatka_geo" in z.warstwy,
-                           [b for b, on in ((projekt.TOPO_NAME, with_scale), (projekt.TOPO10K_NAME, with_10k)) if on],
+                           [(p, attribution(zrodla, stan, p)) for p, _ in podklady],
                            z.dpi, z.legenda, z.czarno_biale)
 
     header("Gotowe")

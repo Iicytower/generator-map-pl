@@ -17,18 +17,17 @@ from qgis.PyQt.QtGui import QColor, QFont, QPolygonF
 
 from geo import (LEGENDA_KARTKA, LEGENDA_KARTKA_MARGIN, LEGENDA_KARTKA_PAPER, PAPER, TILE_OVERLAP, fmt_scale,
                  scalebar_segment)
-from projekt import BASEMAPS, TOPO_NAME, TOPO10K_NAME
+from podklady import WARSTWY as BASEMAPS, pasuje
 
 # duże formaty w niższej rozdzielczości, inaczej rastrowanie mapy zajmuje kilka GB pamięci
 DPI_CAP = {300: {"A0": 200, "A1": 250}, 600: {"A0": 300, "A1": 400}}
-TOPO10K_M_PER_PX = 2.6458
 
 
 def sheet_dpi(sheet, basemap, dpi):
     d = min(dpi, DPI_CAP[dpi].get(sheet.paper, dpi))
-    if basemap == TOPO10K_NAME:
-        # ponad rozdzielczość kopii 1:10 000 podkład i tak nie zyska szczegółów, a plik puchnie
-        native = sheet.scale * 0.0254 / TOPO10K_M_PER_PX
+    if basemap.m_px:
+        # ponad rozdzielczość kopii w magazynie podkład i tak nie zyska szczegółów, a plik puchnie
+        native = sheet.scale * 0.0254 / basemap.m_px
         d = min(d, max(300, 50 * math.ceil(native / 50)))
     return d
 
@@ -49,14 +48,13 @@ def text_format(size, bold=False, color="#202020"):
 
 
 def map_layers(proj, basemap):
-    """Warstwy widoczne w projekcie, z podkładem GUGiK podmienionym na wskazany."""
-    base = proj.mapLayersByName(basemap)[0]
+    """Warstwy widoczne w projekcie, z podkładem o nazwie basemap (None: bez podkładu) w miejscu podkładów."""
     layers = []
     for node in proj.layerTreeRoot().findLayers():
         lyr = node.layer()
         if lyr.name() in BASEMAPS:
-            if lyr.name() == TOPO_NAME:
-                layers.append(base)
+            if lyr.name() == basemap:
+                layers.append(lyr)
         elif node.isVisible():
             layers.append(lyr)
     return layers
@@ -368,7 +366,7 @@ def build_legend_page(proj, name, title, extent, scale, attribution, paper=LEGEN
     mw = W - 2 * m
     _, sw, sh = scale_size(scale, mw)
     avail_h = H - 2 * m - 12 - sh - 10
-    leg = legend_item(layout, proj, map_layers(proj, TOPO_NAME), extent, scale)
+    leg = legend_item(layout, proj, map_layers(proj, None), extent, scale)
     for cols in range(1, 7):
         lw, lh = legend_fit(leg, cols)
         if lh <= avail_h and lw <= mw:
@@ -435,22 +433,14 @@ def export(layouts, pdf, dpi):
     return True
 
 
-VARIANTS = [
-    # (podkatalog, dopisek do pliku i nazwy układu, podkład)
-    ("podklad_wg_skali", "", TOPO_NAME),
-    ("podklad_10k", "_podklad10k", TOPO10K_NAME),
-]
-
-
 def set_fname(slug, ts):
     return f"{slug}_zestaw{ts.sheets[0].set_nr}_{ts.rows * ts.cols}x{ts.paper}_1-{ts.scale}"
 
 
-def generuj(proj, plan, sets, out_dir, slug, area_name, attribution, grid, grid_geo, basemaps, dpi, legenda,
-            czarno_biale=False):
-    """plan: lista (nazwa pliku bez rozszerzenia, Sheet); sets: zestawy kartek; basemaps: podkłady, dla których
-    powstają warianty wydruków; legenda: None, róg arkusza albo LEGENDA_KARTKA; czarno_biale: tylko do siatki
-    kartograficznej i nazw plików – warstwy projektu są już w skali szarości.
+def generuj(proj, plan, sets, out_dir, slug, area_name, grid, grid_geo, basemaps, dpi, legenda, czarno_biale=False):
+    """plan: lista (nazwa pliku bez rozszerzenia, Sheet); sets: zestawy kartek; basemaps: lista (Podklad, opis
+    źródeł na marginesie) – każdy to wariant wydruków; legenda: None, róg arkusza albo LEGENDA_KARTKA;
+    czarno_biale: tylko do siatki kartograficznej i nazw plików – warstwy projektu są już w skali szarości.
     Przy legendzie na osobnej kartce każdy arkusz i każdy zestaw to jeden PDF z kartką legendy na końcu.
     Zwraca listę zapisanych PDF."""
     lm = proj.layoutManager()
@@ -458,28 +448,35 @@ def generuj(proj, plan, sets, out_dir, slug, area_name, attribution, grid, grid_
         lm.removeLayout(old)
     kartka = legenda == LEGENDA_KARTKA
     jobs = []
-    for folder, sfx, basemap in VARIANTS:
-        if basemap not in basemaps:
+    for basemap, attribution in basemaps:
+        if basemap.warstwa and not proj.mapLayersByName(basemap.warstwa):
+            print(f"    ! brak podkładu {basemap.warstwa} w projekcie – pomijam jego wydruki")
             continue
+        skipped = [f for f, s in plan if s.kind == "single" and not pasuje(basemap, s.scale)]
+        skipped += [set_fname(slug, ts) for ts in sets if not pasuje(basemap, ts.scale)]
+        if skipped:
+            print(f"    {basemap.warstwa}: pomijam wydruki w skali mniejszej niż {fmt_scale(basemap.max_skala)} "
+                  f"(podkład jest w nich prawie pusty): {', '.join(skipped)}")
         # osobna nazwa, żeby nie nadpisać kolorowych wydruków tego samego obszaru
-        sfx += "_cz-b" if czarno_biale else ""
+        sfx = basemap.dopisek + ("_cz-b" if czarno_biale else "")
 
         def add(layout):
             lm.addLayout(layout)
             return layout
 
         def title(fname):
-            return (fname.replace("_", " ") + (" – podkład 1:10 000" if basemap == TOPO10K_NAME else "")
-                    + (" – czarno-biały" if czarno_biale else ""))
+            return fname.replace("_", " ") + basemap.tytul + (" – czarno-biały" if czarno_biale else "")
 
         def path(fname):
-            return os.path.join(out_dir, "wydruki", folder, f"{fname}{sfx}.pdf")
+            return os.path.join(out_dir, "wydruki", basemap.folder, f"{fname}{sfx}.pdf")
 
         def page(fname, sheet):
-            return add(build_layout(proj, sheet, title(fname), area_name, basemap, attribution, grid, grid_geo,
-                                    legenda, czarno_biale))
+            return add(build_layout(proj, sheet, title(fname), area_name, basemap.warstwa, attribution, grid,
+                                    grid_geo, legenda, czarno_biale))
 
         for fname, sheet in plan:
+            if not pasuje(basemap, sheet.scale):
+                continue
             if sheet.kind == "tile" and kartka:
                 continue  # cały zestaw trafia niżej do jednego PDF
             layouts = [page(fname, sheet)]
@@ -491,6 +488,8 @@ def generuj(proj, plan, sets, out_dir, slug, area_name, attribution, grid, grid_
             jobs.append((layouts, path(fname), sheet_dpi(sheet, basemap, dpi)))
         for ts in sets:
             fname = set_fname(slug, ts)
+            if not pasuje(basemap, ts.scale):
+                continue
             if kartka:
                 layouts = [page(f, s) for f, s in plan if s.kind == "tile" and s.set_nr == ts.sheets[0].set_nr]
                 layouts.append(add(build_legend_page(proj, title(fname) + " – legenda", set_title(area_name, ts),

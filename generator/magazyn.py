@@ -2,15 +2,16 @@
 
 Kraj jest podzielony na stałą siatkę kwadratów. Dla każdej warstwy magazyn pamięta, które kwadraty są pobrane
 (i kiedy), więc kolejne obszary pobierają tylko brakujące kwadraty. Obiekty wektorowe leżą w jednym GeoPackage,
-podkład 1:10 000 w kaflach po jednym na kwadrat, połączonych plikiem VRT.
+podkłady zapisywane w magazynie (1:10 000, ortofotomapa) w kaflach po jednym na kwadrat, połączonych plikiem VRT.
 """
-import glob
 import json
 import math
 import os
+import re
 import shutil
 import tempfile
 import time
+from dataclasses import dataclass
 
 from osgeo import gdal, ogr
 
@@ -19,12 +20,35 @@ import pobieranie
 from warstwy import GDOS_LAYERS, POI_KEYS
 
 # siatka wyrównana do kafli WMTS podkładu 1:10 000 (8 × 8 kafli po 512 px, ok. 10,8 km),
-# dzięki temu kafle magazynu łączą się bez szwów
+# dzięki temu kafle magazynu łączą się bez szwów; ortofotomapa GUGiK ma tę samą siatkę kafli WMTS
 X0, Y0 = 139285.411904, 791749.2168319999
 CELL = 8 * pobieranie.TILE_M
 CELL_KM = CELL / 1000
 
 TOPO10K = "topo10k"   # klucz pokrycia podkładu 1:10 000
+
+
+@dataclass(frozen=True)
+class Kafle:
+    """Podkład zapisywany w magazynie: jeden GeoTIFF na kwadrat, pobrany według definicji GDAL WMS."""
+    opis: str
+    folder: str           # podfolder magazynu z kaflami; obok leży <folder>.vrt
+    wms: str              # plik definicji GDAL WMS w folderze programu
+    jakosc: int           # JPEG
+    piramidy: tuple
+    kafle_wms: int        # kafli WMTS na kwadrat
+    mb_km2: float
+    s_na_kwadrat: float
+
+
+# klucz pokrycia -> kafle; szacunki z pobrań: 1:10 000 Kozienice (ok. 1000 kafli w 76 s, 134 MB na 1880 km²),
+# ortofotomapa jeden kwadrat w okolicy Kozienic (14,6 MB, 13 s); w miastach ortofotomapa zajmuje więcej
+KAFLE = {
+    TOPO10K: Kafle("podkład 1:10 000 (GUGiK)", "topo_10k", "topo_10k_wms.xml", 90, (2, 4, 8, 16, 32),
+                   64, 0.072, 5.4),
+    # nazwy folderów nietypowe: magazyn wskazuje użytkownik, a czyszczenie usuwa z nich kafle
+    "orto": Kafle("ortofotomapa (GUGiK)", "ortofotomapa_gugik", "orto_wms.xml", 85, (2, 4, 8, 16, 32, 64), 256, 0.14, 13),
+}
 
 # klucz pokrycia ("źródło:opcja") -> warstwy GeoPackage
 WARSTWY = {f"gdos:{k}": [f"ochrona_{k}"] for k in GDOS_LAYERS}
@@ -86,8 +110,6 @@ class Magazyn:
     def __init__(self, folder):
         self.folder = folder
         self.gpkg = os.path.join(folder, "polska.gpkg")
-        self.vrt = os.path.join(folder, "topo_10k.vrt")
-        self.kafle = os.path.join(folder, "topo_10k")
         self.plik_pokrycia = os.path.join(folder, "pokrycie.json")
         self.pokrycie = self._wczytaj()
 
@@ -120,23 +142,37 @@ class Magazyn:
         dates = [self.pokrycie[k][c] for k in keys if k in self.pokrycie for c in cells if c in self.pokrycie[k]]
         return min(dates) if dates else None
 
-    def kafel(self, c, r):
-        return os.path.join(self.kafle, f"{c}_{r}.tif")
+    def kafle(self, key):
+        return os.path.join(self.folder, KAFLE[key].folder)
 
-    def zbuduj_vrt(self):
-        tiles = sorted(glob.glob(os.path.join(self.kafle, "*.tif")))
+    def vrt(self, key):
+        return self.kafle(key) + ".vrt"
+
+    def kafel(self, key, c, r):
+        return os.path.join(self.kafle(key), f"{c}_{r}.tif")
+
+    def pliki_kafli(self, key, tmp=False):
+        """Kafle podkładu; z tmp także pliki pośrednie po przerwanym pobieraniu."""
+        pattern = r"\d+_\d+\.tif(\.tmp\.tif)?" if tmp else r"\d+_\d+\.tif"
+        d = self.kafle(key)
+        return sorted(os.path.join(d, f) for f in (os.listdir(d) if os.path.isdir(d) else [])
+                      if re.fullmatch(pattern, f))
+
+    def zbuduj_vrt(self, key):
+        tiles = self.pliki_kafli(key)
         if tiles:
-            gdal.BuildVRT(self.vrt, tiles)
-        elif os.path.exists(self.vrt):
-            os.remove(self.vrt)
+            gdal.BuildVRT(self.vrt(key), tiles)
+        elif os.path.exists(self.vrt(key)):
+            os.remove(self.vrt(key))
 
     def pliki(self):
         """Pliki utworzone przez program. Folder magazynu wskazuje użytkownik, więc mogą w nim leżeć też jego pliki.
         pokrycie.json jest pierwsze: przy nieudanym usuwaniu lepiej zgubić pokrycie niż dane, które ono opisuje."""
         names = [self.plik_pokrycia, self.plik_pokrycia + ".tmp"]
         names += [self.gpkg + s for s in ("", "-wal", "-shm", "-journal")]
-        names += [self.vrt, self.vrt + ".aux.xml"]
-        return [p for p in names if os.path.isfile(p)] + sorted(glob.glob(os.path.join(self.kafle, "*.tif")))
+        names += [p for k in KAFLE for p in (self.vrt(k), self.vrt(k) + ".aux.xml")]
+        tiles = [p for k in KAFLE for p in self.pliki_kafli(k, tmp=True)]
+        return [p for p in names if os.path.isfile(p)] + tiles
 
     def rozmiar_mb(self):
         return sum(os.path.getsize(p) for p in self.pliki()) / 1e6
@@ -152,11 +188,10 @@ def plan_pobierania(mag, keys, cells, maks, wszystkie=False):
     return [(ks, p) for miss, ks in groups.items() for p in prostokaty(miss, maks)]
 
 
-def szacuj_10k(n_cells):
-    tiles = n_cells * 64
-    km2 = n_cells * CELL_KM ** 2
-    # z pobrania dla Kozienic: ok. 1000 kafli w 76 s, 134 MB na 1880 km²
-    return tiles, km2 * 0.072, tiles / 1000 * 1.4
+def szacuj_kafle(key, n_cells):
+    """(kafle WMTS, MB, minuty) pobierania podkładu do n_cells kwadratów."""
+    k = KAFLE[key]
+    return n_cells * k.kafle_wms, n_cells * CELL_KM ** 2 * k.mb_km2, n_cells * k.s_na_kwadrat / 60
 
 
 def _zrodla(mag, keys, raw):
@@ -183,19 +218,19 @@ def liczba_zapytan_osm(mag, opcje, cells, wszystkie=False):
     return len(plan_pobierania(mag, [k for k in klucze(opcje) if k.startswith("osm:")], cells, 4, wszystkie))
 
 
-def pobierz(mag, opcje, box, z_10k, date):
-    """Pobiera do magazynu brakujące kwadraty dla opcji warstw i zasięgu box (PL-1992).
-    Zwraca listę opisów źródeł, których nie udało się pobrać."""
+def pobierz(mag, opcje, box, kafle, date):
+    """Pobiera do magazynu brakujące kwadraty dla opcji warstw, podkładów kafle (klucze KAFLE) i zasięgu box
+    (PL-1992). Zwraca listę opisów źródeł, których nie udało się pobrać."""
     # pliki pośrednie w folderze tymczasowym systemu: stały podfolder w magazynie mógłby być folderem użytkownika
     os.makedirs(mag.folder, exist_ok=True)
     raw = tempfile.mkdtemp(prefix="generator-map-pl-")
     try:
-        return _pobierz(mag, opcje, box, z_10k, date, raw)
+        return _pobierz(mag, opcje, box, kafle, date, raw)
     finally:
         shutil.rmtree(raw, ignore_errors=True)
 
 
-def _pobierz(mag, opcje, box, z_10k, date, raw):
+def _pobierz(mag, opcje, box, kafle, date, raw):
     cells = komorki(box)
     failed = []
     anything = False
@@ -219,22 +254,24 @@ def _pobierz(mag, opcje, box, z_10k, date, raw):
             if pauza and i < len(jobs):
                 time.sleep(pauza)
 
-    if z_10k:
-        missing = sorted(mag.brakujace(TOPO10K, cells), key=lambda k: (k[1], k[0]))
-        if missing:
-            anything = True
-            print(f"  podkład 1:10 000 (GUGiK): {len(missing)} kafli magazynu")
-            os.makedirs(mag.kafle, exist_ok=True)
-            for i, (c, r) in enumerate(missing, 1):
-                print(f"    kafel {i}/{len(missing)}")
-                try:
-                    pobieranie.pobierz_10k(zasieg(c, r), mag.kafel(c, r))
-                except Exception as e:
-                    print(f"  ! Nie udało się pobrać podkładu 1:10 000: {e}")
-                    failed.append("podkład 1:10 000")
-                    break
-                mag.oznacz([TOPO10K], {(c, r)}, date)
-            mag.zbuduj_vrt()
+    for key in kafle:
+        k = KAFLE[key]
+        missing = sorted(mag.brakujace(key, cells), key=lambda cr: (cr[1], cr[0]))
+        if not missing:
+            continue
+        anything = True
+        print(f"  {k.opis}: {len(missing)} kafli magazynu")
+        os.makedirs(mag.kafle(key), exist_ok=True)
+        for i, (c, r) in enumerate(missing, 1):
+            print(f"    kafel {i}/{len(missing)}")
+            try:
+                pobieranie.pobierz_kafel(k.wms, zasieg(c, r), mag.kafel(key, c, r), k.jakosc, k.piramidy)
+            except Exception as e:
+                print(f"  ! Nie udało się pobrać: {k.opis}: {e}")
+                failed.append(k.opis)
+                break
+            mag.oznacz([key], {(c, r)}, date)
+        mag.zbuduj_vrt(key)
     if not anything:
         print("  wszystkie dane są już w magazynie")
     return failed
@@ -246,7 +283,7 @@ def wyczysc(mag, box=None, keys=None):
     if box is None:
         for p in mag.pliki():
             os.remove(p)
-        for d in (mag.kafle, mag.folder):
+        for d in [mag.kafle(k) for k in KAFLE] + [mag.folder]:
             if os.path.isdir(d) and not os.listdir(d):
                 os.rmdir(d)
         mag.pokrycie = {}
@@ -277,9 +314,11 @@ def wyczysc(mag, box=None, keys=None):
     for k in keys:
         for c in cells:
             mag.pokrycie.get(k, {}).pop(c, None)
-    if TOPO10K in keys:
+    for key in KAFLE:
+        if key not in keys:
+            continue
         for c, r in cells:
-            if os.path.exists(mag.kafel(c, r)):
-                os.remove(mag.kafel(c, r))
-        mag.zbuduj_vrt()
+            if os.path.exists(mag.kafel(key, c, r)):
+                os.remove(mag.kafel(key, c, r))
+        mag.zbuduj_vrt(key)
     mag.zapisz()
