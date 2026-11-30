@@ -6,6 +6,7 @@ zastępuje go zamiast dublować. Obiekty nie są przycinane – w mozaice przyci
 import json
 import math
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -110,8 +111,38 @@ def write_geojson(path, feats, epsg=None):
 
 # --- GDOŚ ----------------------------------------------------------------------------------------
 
+# obiekt w rejestrze pomników przyrody -> rodzaj na mapie
+POMNIKI = {"drzewo": "drzewo", "krzew": "drzewo", "skałka": "skała lub głaz", "głaz narzutowy": "skała lub głaz",
+           "jaskinia": "skała lub głaz", "źródło": "źródło lub wodospad", "wywierzysko": "źródło lub wodospad",
+           "wodospad": "źródło lub wodospad"}
+
+
+def pobierz_pomniki_gdos(box, raw, gpkg):
+    """Pomniki przyrody punktowe i powierzchniowe (te jako środek wielokąta) do jednej warstwy punktów."""
+    feats = []
+    for typename in ("GDOS:PomnikiPrzyrodyPunktowe", "GDOS:PomnikiPrzyrodyPowierzchniowe"):
+        data = json.loads(http(GDOS_WFS, {
+            "SERVICE": "WFS", "VERSION": "1.1.0", "REQUEST": "GetFeature", "TYPENAME": typename,
+            "SRSNAME": "EPSG:2180", "BBOX": f"{box[0]},{box[1]},{box[2]},{box[3]},EPSG:2180",
+            "OUTPUTFORMAT": "application/json"}))
+        for f in data["features"]:
+            if not f.get("geometry"):
+                continue
+            pt = ogr.CreateGeometryFromJson(json.dumps(f["geometry"])).PointOnSurface()
+            p = f["properties"]
+            feats.append({"type": "Feature", "geometry": json.loads(pt.ExportToJson()), "properties": {
+                "zrodlo_id": f"{typename}:{p['gid']}", "nazwa": p.get("nazwa"), "obiekt": p.get("obiekt"),
+                "rodzaj": POMNIKI.get(p.get("obiekt"), "inny")}})
+    src = os.path.join(raw, "gdos_pomniki.geojson")
+    write_geojson(src, feats, 2180)
+    print(f"    pomniki przyrody: {to_gpkg(gpkg, src, 'pomniki_gdos', 'EPSG:2180', 'POINT')}")
+
+
 def pobierz_gdos(keys, box, raw, gpkg):
     for key in keys:
+        if key == "pomniki_gdos":
+            pobierz_pomniki_gdos(box, raw, gpkg)
+            continue
         feats = []
         for typename in GDOS_LAYERS[key]:
             # WFS 1.1.0 z SRSNAME=EPSG:2180 zwraca współrzędne w kolejności E,N
@@ -209,12 +240,34 @@ def pobierz_drzewostany(ll, raw, gpkg):
 POI_QUERIES = {
     "biwaki": ['nwr["tourism"="camp_site"]', 'nwr["amenity"="shelter"]', 'node["leisure"="firepit"]',
                'nwr["tourism"="wilderness_hut"]', 'nwr["tourism"="picnic_site"]'],
+    "schroniska": ['nwr["tourism"="alpine_hut"]'],
     "widokowe": ['node["tourism"="viewpoint"]', 'nwr["man_made"="tower"]["tower:type"="observation"]'],
     "stacje": ['node["railway"~"^(station|halt)$"]'],
     "sklepy": ['nwr["shop"~"^(convenience|supermarket|general|bakery)$"]'],
     "zrodla": ['node["natural"="spring"]', 'node["amenity"="drinking_water"]',
                'node["man_made"~"^(water_well|water_tap)$"]', 'node["drinking_water"="yes"]'],
+    "szczyty": ['node["natural"~"^(peak|volcano|hill|saddle)$"]', 'node["mountain_pass"="yes"]'],
+    "skaly": ['node["natural"~"^(rock|stone|cave_entrance)$"]'],
+    "miejscowosci": ['node["place"~"^(city|town|village|hamlet|isolated_dwelling)$"]'],
+    "sakralne": ['nwr["amenity"="place_of_worship"]', 'node["historic"~"^(wayside_shrine|wayside_cross)$"]',
+                 'node["man_made"="cross"]'],
+    "zabytki": ['nwr["historic"~"^(castle|ruins|fort|archaeological_site)$"]'],
+    "pomniki_osm": ['nwr["denotation"="natural_monument"]', 'nwr["protection_title"~"omnik przyrody"]'],
+    "energetyka": ['nwr["man_made"~"^(mast|tower|chimney)$"]', 'node["generator:source"="wind"]'],
+    "nazwy_terenowe": ['node["place"="locality"]["name"]', 'node["natural"~"^(valley|ridge)$"]["name"]'],
 }
+MIEJSCOWOSCI = {"city": "miasto", "town": "miasteczko", "village": "wieś", "hamlet": "przysiółek",
+                "isolated_dwelling": "osada"}
+KOLEJ = ("rail", "narrow_gauge", "preserved")
+ZABUDOWA = ("residential", "farmyard", "industrial", "commercial", "retail")
+SKALY = ("bare_rock", "rock", "scree", "shingle")
+# admin_level granic: państwo, województwo, gmina
+GRANICE = {2: "państwo", 4: "województwo", 7: "gmina"}
+# drogi, na których most ma szerokie obramowanie
+SZEROKIE = ("motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary",
+            "secondary_link", "tertiary", "tertiary_link")
+ENERGETYKA = ("line", "minor_line")
+NAZWY_TERENOWE = ("valley", "ridge", "arete")
 DROGI = ("path", "footway", "track", "cycleway", "bridleway", "steps")
 ULICE = ("motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street",
          "pedestrian", "service")
@@ -226,32 +279,74 @@ DROGI_PUBLICZNE = ("motorway", "motorway_link", "trunk", "trunk_link", "primary"
 
 
 def classify_poi(t):
+    """(kategoria, rodzaj) każdej pasującej kategorii (szczyt bywa też punktem widokowym); w kategorii liczy się
+    pierwszy pasujący rodzaj."""
     if t.get("natural") == "spring":
-        return "zrodla", "źródło"
+        yield "zrodla", "źródło"
     if t.get("amenity") == "drinking_water" or t.get("man_made") == "water_tap" or (
             t.get("drinking_water") == "yes" and not t.get("man_made") == "water_well"):
-        return "zrodla", "woda pitna"
+        yield "zrodla", "woda pitna"
     if t.get("man_made") == "water_well":
-        return "zrodla", "studnia"
+        yield "zrodla", "studnia"
     if t.get("tourism") == "camp_site":
-        return "biwaki", "pole biwakowe"
+        yield "biwaki", "pole biwakowe"
     if t.get("tourism") == "wilderness_hut":
-        return "biwaki", "schron"
+        yield "biwaki", "schron"
     if t.get("amenity") == "shelter":
-        return "biwaki", "wiata"
+        yield "biwaki", "wiata"
     if t.get("leisure") == "firepit":
-        return "biwaki", "miejsce na ognisko"
+        yield "biwaki", "miejsce na ognisko"
     if t.get("tourism") == "picnic_site":
-        return "biwaki", "miejsce odpoczynku"
+        yield "biwaki", "miejsce odpoczynku"
     if t.get("tourism") == "viewpoint":
-        return "widokowe", "punkt widokowy"
+        yield "widokowe", "punkt widokowy"
     if t.get("man_made") == "tower":
-        return "widokowe", "wieża widokowa"
+        yield "widokowe", "wieża widokowa"
     if t.get("railway") in ("station", "halt"):
-        return "stacje", "stacja" if t["railway"] == "station" else "przystanek"
+        yield "stacje", "stacja" if t["railway"] == "station" else "przystanek"
     if t.get("shop"):
-        return "sklepy", "sklep"
-    return None, None
+        yield "sklepy", "sklep"
+    if t.get("tourism") == "alpine_hut":
+        yield "schroniska", "schronisko"
+    if t.get("natural") == "saddle" or t.get("mountain_pass") == "yes":
+        yield "szczyty", "przełęcz"
+    if t.get("natural") in ("peak", "volcano", "hill"):
+        yield "szczyty", "szczyt"
+    if t.get("natural") == "cave_entrance":
+        yield "skaly", "jaskinia"
+    if t.get("natural") in ("rock", "stone"):
+        yield "skaly", "skała"
+    if t.get("place") in MIEJSCOWOSCI:
+        yield "miejscowosci", MIEJSCOWOSCI[t["place"]]
+    if t.get("amenity") == "place_of_worship":
+        yield "sakralne", "kaplica" if "chapel" in (t.get("building"), t.get("place_of_worship")) else "kościół"
+    if t.get("historic") == "wayside_shrine":
+        yield "sakralne", "kapliczka"
+    if t.get("historic") == "wayside_cross" or t.get("man_made") == "cross":
+        yield "sakralne", "krzyż"
+    if t.get("historic") == "castle":
+        yield "zabytki", "zamek"
+    if t.get("historic") in ("ruins", "fort"):
+        yield "zabytki", "ruiny lub fort"
+    if t.get("historic") == "archaeological_site":
+        yield "zabytki", "grodzisko" if t.get("site_type") == "fortification" else "stanowisko archeologiczne"
+    if t.get("denotation") == "natural_monument" or "pomnik przyrody" in t.get("protection_title", "").lower():
+        yield "pomniki_osm", {"tree": "drzewo", "stone": "skała lub głaz", "rock": "skała lub głaz",
+                              "spring": "źródło lub wodospad"}.get(t.get("natural") or t.get("waterway"), "inny")
+    if t.get("man_made") == "mast" or (t.get("man_made") == "tower" and t.get("tower:type") != "observation"):
+        yield "energetyka", "maszt lub wieża"
+    if t.get("man_made") == "chimney":
+        yield "energetyka", "komin"
+    if t.get("generator:source") == "wind":
+        yield "energetyka", "elektrownia wiatrowa"
+    if t.get("name") and (t.get("place") == "locality" or t.get("natural") in ("valley", "ridge")):
+        yield "nazwy_terenowe", {"valley": "dolina", "ridge": "grzbiet"}.get(t.get("natural"), "uroczysko")
+
+
+def wysokosc(t):
+    """Wysokość z tagu ele (np. „1346”, „1346 m”, „1346,5”) w pełnych metrach."""
+    m = re.match(r"-?\d+(?:[.,]\d+)?", t.get("ele", "").replace(" ", ""))
+    return round(float(m.group().replace(",", "."))) if m else None
 
 
 def colour_of(t):
@@ -278,8 +373,25 @@ def _json_query(b, keys):
         ways.append(f'way["waterway"~"^({"|".join(CIEKI)})$"]({b});')
     if "drogi" in keys:
         ways.append(f'way["highway"~"^({"|".join(DROGI_PUBLICZNE)})$"]({b});')
+    if "kolej" in keys:
+        ways.append(f'way["railway"~"^({"|".join(KOLEJ)})$"]({b});')
+    if "skaly" in keys:
+        ways.append(f'way["natural"="cliff"]({b});')
+    if "energetyka" in keys:
+        ways.append(f'way["power"~"^({"|".join(ENERGETYKA)})$"]({b});')
+    if "nazwy_terenowe" in keys:
+        ways.append(f'way["natural"~"^({"|".join(NAZWY_TERENOWE)})$"]["name"]({b});')
+    if "mosty" in keys:
+        ways.append(f'way["bridge"]["bridge"!="no"]["highway"~"^({"|".join(DROGI_PUBLICZNE + DROGI)})$"]({b});'
+                    f'way["bridge"]["bridge"!="no"]["railway"~"^({"|".join(KOLEJ)})$"]({b});'
+                    f'way["man_made"~"^(embankment|dyke)$"]({b});way["waterway"~"^(dam|weir)$"]({b});')
     if ways:
         parts.append("(" + "".join(ways) + ");out geom;")
+    if "granice" in keys:
+        # relacje z listą odcinków (bez geometrii); odcinki w zasięgu z geometrią
+        levels = "|".join(str(k) for k in GRANICE)
+        parts.append(f'relation["boundary"="administrative"]["admin_level"~"^({levels})$"]({b})->.g;'
+                     f'.g out body;way(r.g)({b});out geom;')
     pois = [f"{q}({b});" for k in keys if k in POI_QUERIES for q in POI_QUERIES[k]]
     if pois:
         parts.append("(" + "".join(pois) + ");out center tags;")
@@ -299,6 +411,45 @@ def _pokrycie_query(b):
             f'way["natural"="wood"]({b});relation["natural"="wood"]({b});'
             f'way["natural"~"^(wetland|sand|dune|beach)$"]({b});relation["natural"~"^(wetland|sand|dune|beach)$"]({b});'
             f'way["landuse"~"^(quarry|farmland)$"]({b});relation["landuse"~"^(quarry|farmland)$"]({b});'
+            ");(._;>;);out body;")
+
+
+def _zabudowa_query(b):
+    return ("[out:xml][timeout:300];("
+            f'way["landuse"~"^({"|".join(ZABUDOWA)})$"]({b});relation["landuse"~"^({"|".join(ZABUDOWA)})$"]({b});'
+            ");(._;>;);out body;")
+
+
+def _skaly_query(b):
+    return ("[out:xml][timeout:300];("
+            f'way["natural"~"^({"|".join(SKALY)})$"]({b});relation["natural"~"^({"|".join(SKALY)})$"]({b});'
+            ");(._;>;);out body;")
+
+
+def _rodzaj_mostu(t):
+    if t.get("bridge", "no") != "no" and (t.get("highway") in DROGI_PUBLICZNE + DROGI or t.get("railway") in KOLEJ):
+        return "most" if t.get("highway") in SZEROKIE or t.get("railway") else "mostek lub kładka"
+    if t.get("man_made") in ("embankment", "dyke"):
+        return "wał"
+    if t.get("waterway") == "dam":
+        return "zapora"
+    if t.get("waterway") == "weir":
+        return "jaz"
+    return None
+
+
+def _cmentarze_query(b):
+    return ("[out:xml][timeout:300];("
+            f'way["landuse"="cemetery"]({b});relation["landuse"="cemetery"]({b});'
+            f'way["amenity"="grave_yard"]({b});relation["amenity"="grave_yard"]({b});'
+            ");(._;>;);out body;")
+
+
+def _laki_query(b):
+    return ("[out:xml][timeout:300];("
+            f'way["landuse"~"^(meadow|grassland|orchard|vineyard)$"]({b});'
+            f'relation["landuse"~"^(meadow|grassland|orchard|vineyard)$"]({b});'
+            f'way["natural"~"^(grassland|heath)$"]({b});relation["natural"~"^(grassland|heath)$"]({b});'
             ");(._;>;);out body;")
 
 
@@ -329,13 +480,15 @@ def pobierz_osm(keys, ll, raw, gpkg):
     """Jedno zapytanie do Overpass dla prostokąta ll (płd., zach., płn., wsch.)."""
     s, w, n, e = ll
     b = f"{s:.5f},{w:.5f},{n:.5f},{e:.5f}"
-    routes, ways, pois = {}, {}, {}
+    routes, granice, ways, pois = {}, {}, {}, {}
     q = _json_query(b, keys)
     if q:
         for el in json.loads(http(OVERPASS, data=q))["elements"]:
             t = el.get("tags", {})
             if el["type"] == "relation" and t.get("type") == "route":
                 routes[el["id"]] = el
+            elif el["type"] == "relation" and t.get("boundary") == "administrative":
+                granice[el["id"]] = el
             elif el["type"] == "way" and el.get("geometry"):
                 ways[el["id"]] = el
             else:
@@ -367,7 +520,13 @@ def pobierz_osm(keys, ll, raw, gpkg):
                                            ("ulice", "highway", ULICE, "ulice_osm", ("highway", "name")),
                                            ("wody", "waterway", CIEKI, "cieki_osm", ("waterway", "name")),
                                            ("drogi", "highway", DROGI_PUBLICZNE, "drogi_osm",
-                                            ("highway", "name", "ref"))):
+                                            ("highway", "name", "ref")),
+                                           ("kolej", "railway", KOLEJ, "kolej_osm",
+                                            ("railway", "name", "service", "tunnel")),
+                                           ("skaly", "natural", ("cliff",), "urwiska_osm", ("natural", "name")),
+                                           ("energetyka", "power", ENERGETYKA, "energetyka_osm", ("power", "name")),
+                                           ("nazwy_terenowe", "natural", NAZWY_TERENOWE, "nazwy_terenowe_osm",
+                                            ("natural", "name"))):
         if key not in keys:
             continue
         feats = [{"type": "Feature", "geometry": _line(el),
@@ -379,15 +538,43 @@ def pobierz_osm(keys, ll, raw, gpkg):
         write_geojson(src, feats)
         out[name] = to_gpkg(gpkg, src, name, "EPSG:4326", "MULTILINESTRING")
 
+    if "mosty" in keys:
+        feats = [{"type": "Feature", "geometry": _line(el),
+                  "properties": {"zrodlo_id": str(el["id"]), "osm_id": el["id"], "rodzaj": _rodzaj_mostu(el["tags"]),
+                                 "nazwa": el["tags"].get("name")}}
+                 for el in ways.values() if _rodzaj_mostu(el.get("tags", {}))]
+        src = os.path.join(raw, "mosty_osm.geojson")
+        write_geojson(src, feats)
+        out["mosty_osm"] = to_gpkg(gpkg, src, "mosty_osm", "EPSG:4326", "MULTILINESTRING")
+    if "granice" in keys:
+        # odcinek wspólny kilku granic (np. gminy i województwa) dostaje najważniejszą z nich
+        level = {}
+        for rel in granice.values():
+            lvl = int(rel["tags"]["admin_level"])
+            for m in rel.get("members", []):
+                if m["type"] == "way" and m["ref"] in ways:
+                    level[m["ref"]] = min(level.get(m["ref"], lvl), lvl)
+        feats = [{"type": "Feature", "geometry": _line(ways[w]),
+                  "properties": {"zrodlo_id": str(w), "osm_id": w, "rodzaj": GRANICE[lvl]}}
+                 for w, lvl in level.items()]
+        src = os.path.join(raw, "granice_osm.geojson")
+        write_geojson(src, feats)
+        out["granice_osm"] = to_gpkg(gpkg, src, "granice_osm", "EPSG:4326", "MULTILINESTRING")
+
     by_cat = {}
     for (typ, oid), (t, lat, lon) in pois.items():
-        cat, rodzaj = classify_poi(t)
-        if cat in keys:
+        found = {}
+        for cat, rodzaj in classify_poi(t):
+            found.setdefault(cat, rodzaj)
+        for cat, rodzaj in found.items():
+            if cat not in keys:
+                continue
+            props = {"zrodlo_id": f"{typ}/{oid}", "osm_id": f"{typ}/{oid}", "rodzaj": rodzaj, "nazwa": t.get("name")}
+            if cat == "szczyty":
+                props["wysokosc"] = wysokosc(t)
             by_cat.setdefault(cat, []).append({
-                "type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]},
-                "properties": {"zrodlo_id": f"{typ}/{oid}", "osm_id": f"{typ}/{oid}", "rodzaj": rodzaj,
-                               "nazwa": t.get("name")}})
-    for cat in ("biwaki", "widokowe", "stacje", "sklepy", "zrodla"):
+                "type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]}, "properties": props})
+    for cat in POI_QUERIES:
         if cat in keys:
             src = os.path.join(raw, f"osm_{cat}.geojson")
             write_geojson(src, by_cat.get(cat, []))
@@ -418,6 +605,31 @@ def pobierz_osm(keys, ll, raw, gpkg):
             "name, CASE WHEN landuse = 'forest' OR \"natural\" = 'wood' THEN 'las' "
             "WHEN \"natural\" = 'wetland' THEN 'bagno' WHEN landuse = 'farmland' THEN 'pole' "
             "ELSE 'piach' END AS rodzaj")
+    if "laki" in keys:
+        # osobny klucz magazynu, ale ta sama warstwa co lasy i pola
+        out["pokrycie_osm (łąki i sady)"] = _wielokaty(
+            _laki_query(b), raw, gpkg, "pokrycie_osm",
+            "landuse IN ('meadow','grassland','orchard','vineyard') OR \"natural\" IN ('grassland','heath')",
+            ["name", "landuse", "natural"],
+            "name, CASE WHEN landuse IN ('orchard','vineyard') THEN 'sad' WHEN \"natural\" = 'heath' "
+            "THEN 'wrzosowisko' ELSE 'łąka' END AS rodzaj")
+    if "cmentarze" in keys:
+        out["cmentarze_osm"] = _wielokaty(
+            _cmentarze_query(b), raw, gpkg, "cmentarze_osm", "landuse = 'cemetery' OR amenity = 'grave_yard'",
+            ["name", "landuse", "amenity", "other_tags"],
+            "name, CASE WHEN other_tags LIKE '%\"cemetery\"=>\"war_cemetery\"%' THEN 'wojenny' ELSE 'cmentarz' END "
+            "AS rodzaj")
+    if "zabudowa" in keys:
+        out["zabudowa_osm"] = _wielokaty(
+            _zabudowa_query(b), raw, gpkg, "zabudowa_osm",
+            "landuse IN (" + ",".join(f"'{v}'" for v in ZABUDOWA) + ")", ["name", "landuse"],
+            "CASE WHEN landuse IN ('residential', 'farmyard') THEN 'mieszkaniowa' ELSE 'przemysłowa' END "
+            "AS rodzaj")
+    if "skaly" in keys:
+        out["skaly_osm"] = _wielokaty(
+            _skaly_query(b), raw, gpkg, "skaly_osm",
+            "\"natural\" IN (" + ",".join(f"'{v}'" for v in SKALY) + ")", ["name", "natural"],
+            "CASE WHEN \"natural\" IN ('scree', 'shingle') THEN 'piarg' ELSE 'skały' END AS rodzaj")
     if "budynki" in keys:
         out["budynki_osm"] = _wielokaty(
             f'[out:xml][timeout:300];(way["building"]({b});relation["building"]({b}););(._;>;);out body;',

@@ -1,6 +1,6 @@
 # Generator map turystycznych (Polska)
 
-Program przygotowuje gotowe do druku mapy turystyczne wybranego fragmentu Polski. Wystarczy podać nazwę obszaru i współrzędne dwóch rogów prostokąta, wybrać formaty kartek i warstwy. Resztę program robi sam: pobiera dane, dobiera skalę i zapisuje mapy w plikach PDF.
+Program przygotowuje gotowe do druku mapy turystyczne wybranego fragmentu Polski. Wystarczy podać nazwę obszaru i współrzędne dwóch rogów prostokąta, wybrać formaty kartek i warstwy. Resztę program robi sam: pobiera dane, dobiera skalę i zapisuje mapy w plikach PDF. Mapę całego obszaru można też zapisać jako obraz PNG albo GeoTIFF w wybranej skali (patrz *Obrazy*).
 
 Program działa na Windowsie i Linuksie i ma trzy wersje:
 
@@ -13,12 +13,16 @@ Na mapach mogą się znaleźć:
 - podkład do wyboru: mapa topograficzna GUGiK (dobrana do skali albo 1:10 000), ortofotomapa, BDOT10k, OpenTopoMap, CyclOSM albo bez podkładu – każdy wybrany to osobny komplet PDF (patrz *Podkłady*),
 - szlaki turystyczne (piesze, rowerowe, konne, narciarskie) i ścieżki dydaktyczne,
 - obszary programu „Zanocuj w lesie” i baza noclegowa Lasów Państwowych,
-- rzeki, strumienie, rowy, jeziora i stawy,
+- rzeki, kanały, strumienie, rowy, jeziora i stawy – każdą z tych części można wyłączyć osobno,
 - źródła i punkty z wodą pitną,
-- parki narodowe, parki krajobrazowe, rezerwaty, Natura 2000 i obszary chronionego krajobrazu,
-- miejsca biwakowe, punkty widokowe, stacje kolejowe, sklepy,
-- drogi publiczne z numerami dróg, drogi leśne i ścieżki, nazwy ulic (drobnym pismem, opcjonalnie),
-- poziomice (co 5, 10 albo 20 m zależnie od skali), lasy i pola (półprzezroczyste wypełnienie), obrysy bagien i piasków oraz budynki,
+- parki narodowe, parki krajobrazowe, rezerwaty, Natura 2000, obszary chronionego krajobrazu i pomniki przyrody,
+- miejsca biwakowe, schroniska górskie, punkty widokowe, stacje kolejowe, sklepy,
+- drogi publiczne z numerami dróg, linie kolejowe, drogi leśne i ścieżki, nazwy ulic (drobnym pismem, opcjonalnie),
+- nazwy miejscowości, tereny zabudowane, nazwy terenowe (uroczyska, doliny, grzbiety) i granice państw, województw i gmin,
+- kościoły, kapliczki i krzyże, cmentarze, zamki, ruiny i grodziska, linie energetyczne, maszty i wiatraki,
+- mosty, wały przeciwpowodziowe, groble, zapory i jazy,
+- szczyty i przełęcze z nazwami i wysokościami, skały, urwiska, piargi i jaskinie,
+- poziomice (co 5, 10 albo 20 m zależnie od skali), lasy, pola, łąki i sady (półprzezroczyste wypełnienie), obrysy bagien i piasków oraz budynki,
 - panujący gatunek drzew w lasach państwowych (sosna, dąb, buk…), jako półprzezroczysty kolor,
 - siatka kilometrowa, siatka kartograficzna (południki i równoleżniki) i cieniowanie rzeźby terenu,
 - legenda ze skalą – nałożona na mapę albo na osobnej kartce A4 w tym samym pliku PDF,
@@ -69,7 +73,7 @@ Na Linuksie z QGIS-em z Flatpaka nie rozpakowuj programu do `/tmp`, bo QGIS z Fl
 W oknie:
 
 1. **Obszar:** podaj nazwę i dwa przeciwległe rogi prostokąta. Rozwijana lista nazw pokazuje obszary wygenerowane wcześniej w folderze zapisu. Wybranie obszaru z listy wczytuje jego prostokąt i warstwy.
-2. **Pojedyncze arkusze i zestawy kartek:** zaznacz formaty arkuszy albo dodaj zestawy do sklejenia (skala i format kartek, potem **Dodaj**). Pod spodem od razu widać dobraną skalę albo liczbę kartek.
+2. **Pojedyncze arkusze i zestawy kartek:** zaznacz formaty arkuszy albo dodaj zestawy do sklejenia (skala i format kartek, potem **Dodaj**). Pod spodem od razu widać dobraną skalę albo liczbę kartek. **Obrazy:** dodaj skale obrazów (PNG / GeoTIFF) – lista pokazuje wymiary w pikselach i szacowany rozmiar plików (patrz *Obrazy*).
 3. **Warstwy, podkłady i opcje:** zaznacz warstwy i podkłady (każdy zaznaczony podkład to osobny komplet PDF), wybierz rozdzielczość i legendę (w którym rogu arkusza ma się znaleźć albo czy ma być na osobnej kartce A4).
 4. **Magazyn danych:** folder, w którym program trzyma pobrane dane, zajmowane miejsce oraz przyciski **Wyczyść dane tego obszaru…** i **Wyczyść cały magazyn…**.
 5. **Podsumowanie** pokazuje zasięg danych, liczbę plików PDF, szacowany czas eksportu oraz to, ile danych trzeba dobrać do magazynu.
@@ -94,12 +98,13 @@ Odpowiadaj na pytania i każdą odpowiedź zatwierdzaj klawiszem Enter.
 - **Dwa przeciwległe rogi prostokąta.** Najprościej skopiować je z Google Maps: kliknij prawym przyciskiem myszy na mapie i kliknij współrzędne, które pojawią się na górze menu. Na przykład `51.70, 21.20`. Można też wpisać stopnie, minuty i sekundy, na przykład `51°42'00"N 21°12'00"E`.
 - **Pojedyncze arkusze:** formaty A4, A3, A2, A1, A0 w dowolnym połączeniu. Każdy arkusz pokazuje cały obszar, a skalę program dobiera sam.
 - **Zestawy do sklejenia:** podajesz skalę (na przykład `1:25 000`) i format kartek A4 lub A3. Program sam wylicza, ile kartek potrzeba. Kartki mają zakładkę 1 cm, oznaczoną kreskami na marginesie.
+- **Obrazy:** skale obrazów z całym obszarem, format (`png`, `tif` albo oba), rozdzielczość 150, 300 albo 600 dpi oraz – przy dużych obrazach – czy podzielić je na części (patrz *Obrazy*).
 - **Warstwy:** lista z numerami. Wpisanie numeru włącza albo wyłącza warstwę.
 - **Podkłady:** lista z numerami, jak przy warstwach; każdy zaznaczony podkład to osobny komplet map (patrz *Podkłady*). Przy podkładach zapisywanych w magazynie program podaje, ile danych trzeba będzie pobrać.
 - **Rozdzielczość: 300 albo 600 dpi.** 600 dpi daje ostrzejszy podkład, ale pliki są 3–4 razy większe, a eksport trwa dłużej.
 - **Wydruki czarno-białe:** cała mapa w skali szarości (patrz *Wydruki czarno-białe*).
 - **Legenda:** czy ją dodać i gdzie: w rogu arkusza (`lg` – lewy górny, `pg` – prawy górny, `ld` – lewy dolny, `pd` – prawy dolny) albo `kartka` – na osobnej kartce A4 w tym samym pliku PDF.
-- **Potwierdzenia:** jeśli obszar był już generowany, czy nadpisać jego projekt QGIS (ręczne zmiany w nim przepadną); jeśli trzeba coś pobrać – ile miejsca na dysku potrzeba (szacunek z zapasem) i ile jest wolnego. Odpowiedź „nie” przerywa pracę. Te same pytania zadaje okno programu po kliknięciu **Generuj mapy…**.
+- **Potwierdzenia:** jeśli obszar był już generowany, czy nadpisać jego projekt QGIS (ręczne zmiany w nim przepadną); czy eksportować duży obraz bez dzielenia; jeśli trzeba coś pobrać – ile miejsca na dysku potrzeba (szacunek z zapasem) i ile jest wolnego. Odpowiedź „nie” przerywa pracę. Te same pytania zadaje okno programu po kliknięciu **Generuj mapy…**.
 
 ### Legenda
 
@@ -107,6 +112,17 @@ Legenda pokazuje tylko to, co rzeczywiście widać na danym arkuszu, a pod nią 
 
 - **W rogu mapy** – na półprzezroczystym tle, w wybranym rogu. Na arkuszach A4 jest mniejsza, żeby nie zasłaniać mapy. Zestawy kartek do sklejenia dostają zamiast tego kartkę z legendą całego zestawu jako ostatnią stronę swojego PDF, a na kartkach mapy zostaje sama skala.
 - **Na osobnej kartce A4** (`kartka`) – mapa zostaje niezasłonięta, a legenda trafia na kartkę A4 na końcu tego samego pliku PDF. Przy zestawach kartka z legendą jest ostatnią stroną PDF zestawu.
+
+### Obrazy
+
+Oprócz PDF program może zapisać mapę całego obszaru jako obraz w skali podanej przez użytkownika, bez strat jakości:
+
+- **PNG** – otworzy go każdy program do zdjęć; położenie na mapie zapisane obok w plikach `.pgw` i `.png.aux.xml`, więc w QGIS-ie i innych programach GIS trafia we właściwe miejsce.
+- **GeoTIFF** (`.tif`) – z położeniem i układem PL-1992 w samym pliku, do QGIS-a i aplikacji z mapami offline (np. OruxMaps, Locus). Kompresja bezstratna.
+
+Można wybrać jeden format albo oba. Rozmiar obrazu wynika ze skali i rozdzielczości: 1 cm mapy w podanej skali to przy 300 dpi ok. 118 pikseli. Obraz pokazuje dokładnie zaznaczony prostokąt, bez marginesów, z tymi samymi warstwami, siatkami i podkładami co wydruki. Skala i opis źródeł danych są na półprzezroczystym tle w dolnej części obrazu. Legenda jak na arkuszach – w wybranym rogu albo (`kartka`) w osobnym pliku `…_legenda.png`.
+
+**Duże obrazy.** Duży obszar w dużej skali daje ogromny obraz, np. 30 × 30 km w 1:10 000 przy 600 dpi to ok. 70 000 × 70 000 pikseli. Przy obrazach ponad 10 000 × 10 000 px podsumowanie i pytanie przed startem pokazują szacowaną pamięć RAM (ok. 0,5 GB + 10 MB na milion pikseli), dostępną pamięć i czas eksportu. Można wtedy zaznaczyć **dzielenie na części** (`--dziel-obrazy`): obraz zostanie zapisany w częściach do 10 000 × 10 000 px (pliki `…_r1k2` – rząd 1, kolumna 2), każda z własnym położeniem, więc w QGIS-ie układają się w całość. Legenda w rogu trafia na część w tym rogu, skala – na prawą dolną część (albo razem z legendą), a opis źródeł – na lewą dolną, więc na łączeniach części nic nie zasłania mapy. Obraz większy niż ok. 536 milionów pikseli jest dzielony zawsze – tyle wynosi limit jednego obrazu w QGIS 3.
 
 ### Wydruki czarno-białe
 
@@ -128,11 +144,39 @@ Model terenu pochodzi z Mapzen Terrain Tiles (w Europie to EU-DEM, ok. 25 m). Gd
 - w górach i na pagórkach poziomice dobrze oddają rzeźbę,
 - na płaskich terenach poziomice co 5 m są przybliżone, a wokół niektórych kęp lasu pojawiają się małe pętle (model widzi korony drzew jako wzniesienie). Bardzo małe zamknięte pętle program pomija.
 
+### Warstwy z częściami
+
+**Wody** i **pokrycie terenu** to warstwy z częściami do osobnego wyboru. Wody to rzeki, kanały, strumienie i potoki, rowy melioracyjne oraz jeziora, stawy i zbiorniki. Części pokrycia są opisane niżej. Zaznaczenie warstwy zaznacza wszystkie jej części, a niepotrzebne można odznaczyć. Pobierana jest zawsze cała warstwa, więc odznaczoną część można później włączyć bez pobierania. W `--warstwy` i w pliku zadania klucz warstwy (`wody`, `pokrycie`) oznacza wszystkie części, a np. `wody_rzeki,wody_zbiorniki` tylko wymienione (klucze części podaje `--lista-warstw`). W wersji terminalowej numer warstwy przełącza wszystkie jej części naraz.
+
 ### Drogi i obrysy terenu
 
 - **Drogi publiczne** (OSM): od autostrad po drogi lokalne, w kolorach według klasy, z numerami dróg krajowych i wojewódzkich. Ulice osiedlowe pojawiają się od skali 1:55 000. Przydają się zwłaszcza z ortofotomapą, OpenTopoMap albo bez podkładu – mapa topograficzna GUGiK ma już drogi.
-- **Lasy, pola, bagna i piaski** (OSM): lasy z zieloną granicą i jasnozielonym wypełnieniem, pola uprawne z jasnożółtym wypełnieniem, bagna i mokradła z kreskami, piaski, wydmy, plaże oraz piaskownie i żwirownie z kropkami. Wypełnienia są półprzezroczyste, więc podkład pozostaje widoczny. Na wydrukach czarno-białych las jest jasnoszary, a pola zostają białe, żeby oba dało się odróżnić.
+- **Pokrycie terenu** (OSM) – jedna warstwa z częściami do osobnego wyboru: lasy, pola uprawne, łąki i pastwiska, sady i winnice, wrzosowiska, bagna i mokradła, piaski. (patrz *Warstwy z częściami*). Wygląd: lasy z zieloną granicą i jasnozielonym wypełnieniem, pola uprawne z jasnożółtym wypełnieniem, łąki i pastwiska z jasnozielonym, sady i winnice z kółkami, wrzosowiska z fioletowym, bagna i mokradła z kreskami, piaski, wydmy, plaże oraz piaskownie i żwirownie z kropkami. Wypełnienia są półprzezroczyste, więc podkład pozostaje widoczny. Na wydrukach czarno-białych las jest jasnoszary, a pola zostają białe, żeby oba dało się odróżnić.
 - **Budynki** (OSM): ciemnoszare obrysy budynków, widoczne od skali 1:55 000 – w mniejszych skalach byłyby mniejsze niż kropka druku. W miastach to najwięcej danych do pobrania (kilka MB na kwadrat magazynu).
+- **Mosty, wały i zapory** (OSM): mosty jako obramowanie drogi albo toru (szersze przy drogach powiatowych i ważniejszych), wały przeciwpowodziowe i groble z kreskami po obu stronach, zapory i jazy.
+- **Linie kolejowe** (OSM): linie normalnotorowe (czarno-białe), wąskotorowe i zabytkowe (cieńsze), tunele (przerywane). Bocznice i tory stacyjne są widoczne od skali 1:55 000.
+
+### Miejscowości i ukształtowanie terenu
+
+Te warstwy przydają się zwłaszcza **bez podkładu** albo z ortofotomapą. Razem z drogami, koleją, wodami, lasami, budynkami i poziomicami dają pełną mapę topograficzną. Mapa topograficzna GUGiK ma już nazwy miejscowości i zabudowę, więc z nią te warstwy są zbędne.
+
+- **Nazwy miejscowości** (OSM): miasta, wsie, przysiółki i osady, wielkość pisma według rangi. Nazwy przysiółków i osad są widoczne od skali 1:55 000. Przy kolizji napisów pierwszeństwo mają większe miejscowości.
+- **Tereny zabudowane** (OSM): półprzezroczyste wypełnienie zabudowy mieszkaniowej i zagrodowej (różowe) oraz przemysłowej i usługowej (szarofioletowe). W małych skalach, gdzie budynków już nie widać, pokazują zasięg miejscowości.
+- **Szczyty i przełęcze** (OSM): szczyty i wzniesienia (▲) oraz przełęcze (`)(`) z nazwą i wysokością – jeśli są w OpenStreetMap. Przy kolizji napisów pierwszeństwo mają wyższe szczyty.
+- **Skały, urwiska, piargi i jaskinie** (OSM): urwiska z kreskami po stronie spadku, skały (szare wypełnienie), piargi i rumowiska (trójkąciki), pojedyncze skały i otwory jaskiń. Nazwy skał i jaskiń są widoczne od skali 1:25 000 – w Tatrach jaskiń są setki. W Tatrach skały zajmują ok. 1,3 MB na kwadrat magazynu, poza górami prawie nic.
+- **Schroniska górskie** (OSM): czerwony domek z nazwą.
+- **Nazwy terenowe** (OSM): uroczyska i inne nienazwane miejscowościami miejsca, doliny i grzbiety – kursywą, bez znaku; ustępują innym napisom.
+- **Granice** (OSM): państw, województw i gmin; odcinek wspólny kilku granic jest rysowany jako najważniejsza z nich.
+
+### Obiekty orientacyjne
+
+- **Kościoły, kaplice, kapliczki i krzyże** (OSM); nazwy kościołów i kaplic od skali 1:25 000.
+- **Cmentarze** (OSM): wypełnienie z krzyżykami, cmentarze wojenne z ukośnymi krzyżykami i brązowym obrysem.
+- **Zamki, ruiny, forty i grodziska** (OSM).
+- **Linie energetyczne, maszty, kominy i elektrownie wiatrowe** (OSM): linie wysokiego napięcia z kreskami, linie średniego napięcia od skali 1:55 000.
+- **Pomniki przyrody** – dwie osobne warstwy: z rejestru GDOŚ (urzędowy, tylko Polska; pomniki powierzchniowe jako punkt) i z OpenStreetMap (niekompletne, ale działa wszędzie; symbole puste w środku). Drzewa, skały i głazy, źródła i wodospady mają osobne znaki; nazwy od skali 1:25 000.
+
+Wszystkie napisy na mapie (nazwy, numery dróg, opisy poziomic) są o ok. 30% mniejsze niż w poprzednich wersjach programu. Legenda, tytuł, skala i opisy siatek mają dawną wielkość.
 
 ## Wersja bez pytań
 
@@ -159,6 +203,10 @@ Z argumentami (na Windowsie `mapa.bat` zamiast `./mapa.sh`):
 | `--rog1 "SZER, DŁ"`, `--rog2 "SZER, DŁ"` | rogi prostokąta; można je pominąć, jeśli obszar był już generowany w tym folderze |
 | `--arkusz A3` | pojedynczy arkusz z całym obszarem (A4, A3, A2, A1, A0); można podać kilka razy |
 | `--zestaw SKALA [FORMAT]` | zestaw do sklejenia, np. `--zestaw 1:25000 A3`; format A4 albo A3, domyślnie A3; można podać kilka razy |
+| `--obraz SKALA` | obraz PNG/GeoTIFF z całym obszarem w podanej skali, np. `--obraz 1:25000`; można podać kilka razy (patrz *Obrazy*) |
+| `--format-obrazu FORMATY` | formaty obrazów: `png`, `tif` albo `png,tif`; domyślnie `png` |
+| `--dpi-obrazu 150`, `300` albo `600` | rozdzielczość obrazów, domyślnie 300 |
+| `--dziel-obrazy` | duże obrazy w częściach do 10 000 × 10 000 px |
 | `--warstwy KLUCZE` | warstwy oddzielone przecinkami; domyślnie takie jak przy ostatnim generowaniu obszaru albo domyślne |
 | `--lista-warstw` | wypisuje klucze warstw i kończy pracę |
 | `--podklad KLUCZE` | podkłady wydruków oddzielone przecinkami, np. `--podklad skala,orto`: `skala`, `10k`, `orto`, `bdot`, `otm`, `cyclosm`, `brak` (patrz *Podkłady*); domyślnie `skala` |
@@ -217,7 +265,7 @@ Wszystko trafia do podfolderu `<nazwa-obszaru>/` w folderze wybranym przed gener
 
 | Folder lub plik | Zawartość |
 |---|---|
-| `wydruki/podklad_wg_skali/`, `wydruki/podklad_10k/`, `wydruki/podklad_orto/`, `wydruki/podklad_bdot10k/`, `wydruki/podklad_opentopomap/`, `wydruki/podklad_cyclosm/`, `wydruki/bez_podkladu/` | **Mapy do druku (PDF)**, osobny folder dla każdego wybranego podkładu |
+| `wydruki/podklad_wg_skali/`, `wydruki/podklad_10k/`, `wydruki/podklad_orto/`, `wydruki/podklad_bdot10k/`, `wydruki/podklad_opentopomap/`, `wydruki/podklad_cyclosm/`, `wydruki/bez_podkladu/` | **Mapy do druku (PDF)** i **obrazy** (PNG, GeoTIFF), osobny folder dla każdego wybranego podkładu |
 | `<nazwa-obszaru>.qgz` | Projekt do otwarcia w QGIS (Projekt → Otwórz), żeby przeglądać mapę na ekranie; korzysta z danych w magazynie |
 | `meta.json` | Prostokąt, warstwy i data danych obszaru – z niego korzysta lista obszarów w oknie |
 | `zadanie.json` | Ustawienia ostatniego generowania; można je wczytać przyciskiem **Wczytaj zadanie…** w oknie albo `--zadanie` |
@@ -251,8 +299,8 @@ Drukuj w **rzeczywistym rozmiarze (100%)** i wyłącz opcję „dopasuj do stron
 
 - Mapa topograficzna, ortofotomapa, BDOT10k, cieniowanie terenu: © GUGiK (geoportal.gov.pl)
 - Poziomice: Mapzen Terrain Tiles (EU-DEM – produced using Copernicus data and information funded by the European Union), zapasowo Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA. Instytucje odpowiedzialne za program Copernicus nie ponoszą odpowiedzialności za jakiekolwiek wykorzystanie tych danych.
-- Formy ochrony przyrody: © Generalna Dyrekcja Ochrony Środowiska
+- Formy ochrony przyrody i pomniki przyrody: © Generalna Dyrekcja Ochrony Środowiska
 - Szlaki, „Zanocuj w lesie”, baza noclegowa, gatunki drzew: © Bank Danych o Lasach (Lasy Państwowe). Gatunki drzew są dostępne tylko dla lasów zarządzanych przez Lasy Państwowe; lasy prywatne, gminne i w parkach narodowych zostają bez koloru.
-- Szlaki, wody, źródła, drogi, budynki, lasy, pola, bagna i piaski, punkty: © współtwórcy OpenStreetMap (licencja ODbL)
+- Szlaki, wody, źródła, drogi, koleje, mosty i wały, granice, budynki, zabudowa, miejscowości, nazwy terenowe, lasy, pola, łąki, bagna i piaski, szczyty, skały, cmentarze, obiekty orientacyjne, punkty: © współtwórcy OpenStreetMap (licencja ODbL)
 
 Informacja o źródłach jest wydrukowana na każdej mapie.

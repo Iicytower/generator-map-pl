@@ -235,6 +235,63 @@ def plan_tiles(paper, scale, box, set_nr):
     return ts
 
 
+@dataclass
+class Obraz:
+    """Obraz mapy (PNG/GeoTIFF) z całym obszarem w zadanej skali, bez marginesów; parts – części po podziale."""
+    scale: int
+    dpi: int
+    extent: tuple             # zasięg w PL-1992, dokładnie width × height pikseli
+    width: int                # px
+    height: int
+    row: int = 0
+    col: int = 0
+    rows: int = 1
+    cols: int = 1
+    parts: list = field(default_factory=list)
+    paper = None              # wydruki traktują obraz jak arkusz; legenda w pełnej wielkości jak poza A4
+
+    @property
+    def px_m(self):
+        return self.scale * 0.0254 / self.dpi
+
+    @property
+    def size(self):
+        """Wymiary w mm na papierze w skali obrazu."""
+        return self.width * 25.4 / self.dpi, self.height * 25.4 / self.dpi
+
+    @property
+    def mpx(self):
+        return self.width * self.height / 1e6
+
+
+OBRAZ_CZESC_PX = 10000
+# Qt5 nie utworzy obrazu, który zajmuje więcej niż 2^31 bajtów (4 bajty na piksel)
+OBRAZ_MAX_PX = (2 ** 31 - 1) // 4
+
+
+def plan_image(scale, dpi, box, podziel):
+    """Obraz z całym obszarem; zasięg zaokrąglony do pełnych pikseli, żeby georeferencja była dokładna.
+    Obraz za duży na jeden plik jest dzielony zawsze."""
+    px = scale * 0.0254 / dpi
+    w, h = math.ceil((box[2] - box[0]) / px), math.ceil((box[3] - box[1]) / px)
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    split = podziel or w * h > OBRAZ_MAX_PX
+    cols = math.ceil(w / OBRAZ_CZESC_PX) if split else 1
+    rows = math.ceil(h / OBRAZ_CZESC_PX) if split else 1
+    img = Obraz(scale, dpi, (cx - w * px / 2, cy - h * px / 2, cx + w * px / 2, cy + h * px / 2), w, h,
+                rows=rows, cols=cols)
+    # granice części w pełnych pikselach – części stykają się bez szczeliny
+    xs = [round(i * w / cols) for i in range(cols + 1)]
+    ys = [round(i * h / rows) for i in range(rows + 1)]
+    x0, y1 = img.extent[0], img.extent[3]
+    for r in range(rows):
+        for c in range(cols):
+            img.parts.append(Obraz(scale, dpi, (x0 + xs[c] * px, y1 - ys[r + 1] * px, x0 + xs[c + 1] * px,
+                                                y1 - ys[r] * px),
+                                   xs[c + 1] - xs[c], ys[r + 1] - ys[r], r, c, rows, cols))
+    return img
+
+
 def scalebar_segment(scale, max_len_mm):
     """Długość segmentu podziałki [km], tak aby 4 segmenty + 1 lewy zmieściły się w max_len_mm."""
     for km in (50, 25, 20, 10, 5, 2.5, 2, 1, 0.5, 0.25, 0.2, 0.1):

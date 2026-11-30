@@ -54,17 +54,26 @@ KAFLE = {
 WARSTWY = {f"gdos:{k}": [f"ochrona_{k}"] for k in GDOS_LAYERS}
 WARSTWY.update({f"bdl:{k}": [v[1]] for k, v in pobieranie.BDL.items()})
 WARSTWY["bdl:drzewostany"] = ["drzewostany"]
+WARSTWY["gdos:pomniki_gdos"] = ["pomniki_gdos"]
 WARSTWY.update({"osm:szlaki": ["szlaki_osm"], "osm:drogi_lesne": ["drogi_lesne_osm"],
                 "osm:ulice": ["ulice_osm"], "osm:drogi": ["drogi_osm"], "osm:pokrycie": ["pokrycie_osm"],
-                "osm:budynki": ["budynki_osm"],
+                "osm:budynki": ["budynki_osm"], "osm:kolej": ["kolej_osm"], "osm:zabudowa": ["zabudowa_osm"],
+                # łąki i sady dodane później do opcji pokrycie: osobny klucz, żeby nie pobierać lasów od nowa
+                "osm:laki": ["pokrycie_osm"], "osm:mosty": ["mosty_osm"], "osm:granice": ["granice_osm"],
+                "osm:cmentarze": ["cmentarze_osm"],
                 "nmt:poziomice": ["poziomice"],
                 "osm:wody": ["cieki_osm", "wody_osm"]})
 WARSTWY.update({f"osm:{k}": [f"poi_{k}"] for k in POI_KEYS})
+WARSTWY["osm:skaly"] += ["urwiska_osm", "skaly_osm"]
+WARSTWY["osm:energetyka"] += ["energetyka_osm"]
+WARSTWY["osm:nazwy_terenowe"] += ["nazwy_terenowe_osm"]
+# klucz pokrycia -> opcja warstwy, gdy różnią się nazwą
+OPCJA_KLUCZA = {"osm:laki": "pokrycie"}
 
 
 def klucze(opcje):
     """Klucze pokrycia dla opcji warstw (np. szlaki -> bdl:szlaki i osm:szlaki)."""
-    return sorted(k for k in WARSTWY if k.split(":")[1] in opcje)
+    return sorted(k for k in WARSTWY if OPCJA_KLUCZA.get(k, k.split(":")[1]) in opcje)
 
 
 def warstwy_gpkg(opcje):

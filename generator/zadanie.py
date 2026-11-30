@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import geo
 import magazyn
 import podklady as pk
-from warstwy import OPCJE, GDOS_LAYERS, OSM_KEYS
+from warstwy import OPCJE, GDOS_LAYERS, OSM_KEYS, filtry, normalizuj
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOMYSLNY_FOLDER = os.path.join(ROOT, "obszary")
@@ -18,7 +18,8 @@ USTAWIENIA = os.path.join(ROOT, "ustawienia.json")
 
 BDL_KEYS = {"zanocuj", "szlaki", "sciezki_dydaktyczne", "baza_lp"}
 DRZEWOSTANY_KEYS = {"drzewostany"}
-DATA_KEYS = set(GDOS_LAYERS) | OSM_KEYS | BDL_KEYS | DRZEWOSTANY_KEYS | {"poziomice"}  # opcje wymagające pobrania
+GDOS_KEYS = set(GDOS_LAYERS) | {"pomniki_gdos"}
+DATA_KEYS = GDOS_KEYS | OSM_KEYS | BDL_KEYS | DRZEWOSTANY_KEYS | {"poziomice"}  # opcje wymagające pobrania
 KLUCZE_WARSTW = [o.key for o in OPCJE]
 DOMYSLNE_WARSTWY = {o.key for o in OPCJE if o.default}
 FORMATY_ARKUSZY = ("A4", "A3", "A2", "A1", "A0")
@@ -30,10 +31,21 @@ DUZO_KARTEK = 40
 # względny czas eksportu i rozmiar PDF przy 600 dpi (pomiar: arkusz A3)
 EXPORT_TIME = {300: 1, 600: 2.5}
 SIZE_600 = "3–4"
+FORMATY_OBRAZU = {"png": "PNG", "tif": "GeoTIFF"}
+DPI_OBRAZU = (150, 300, 600)
+# czas eksportu obrazu względem PDF 300 dpi o tej samej powierzchni mapy na papierze (pomiar: 105 Mpx przy 300 dpi
+# ok. 6,5 min, 420 Mpx przy 600 dpi ok. 21 min)
+OBRAZ_CZAS = {150: 0.8, 300: 1.3, 600: 4.5}
+# pomiar (podkład 1:10 000, Bieszczady): szczyt pamięci procesu 0,6 GB przy 26 Mpx i 1,2 GB przy 105 Mpx, z zapasem;
+# PNG ok. 1,2 MB, GeoTIFF ok. 1,3 MB na Mpx – ortofotomapa więcej
+OBRAZ_RAM_MB, OBRAZ_RAM_NA_MPX = 500, 10
+OBRAZ_MB_NA_MPX = 1.5
 # MB w magazynie na kwadrat (pomiar: 4 kwadraty ze wszystkimi warstwami, razem z indeksami); pozostałe opcje są małe
-# budynki, pokrycie, drogi i poziomice: pomiar dla 2 kwadratów pod Kozienicami (miasto, lasy, pola)
+# budynki, pokrycie, drogi i poziomice: pomiar dla 2 kwadratów pod Kozienicami (miasto, lasy, pola);
+# skały i zabudowa: 4 kwadraty Zakopane–Tatry (skał najwięcej w Tatrach, gdzie indziej prawie nic);
+# pokrycie razem z łąkami i sadami: 4 kwadraty pod Kazimierzem Dolnym
 MB_NA_KWADRAT = {"drogi_lesne": 1.8, "ulice": 0.8, "wody": 0.8, "drzewostany": 0.4, "szlaki": 0.25, "budynki": 2.5,
-                 "pokrycie": 0.8, "drogi": 0.4, "poziomice": 0.2}
+                 "pokrycie": 1.5, "drogi": 0.4, "poziomice": 0.2, "skaly": 1.3, "zabudowa": 0.15}
 MB_NA_KWADRAT_INNE = 0.05
 
 
@@ -136,6 +148,10 @@ class Zadanie:
     uzyj_pobranych: bool = True
     legenda: str = None       # None albo klucz z POLOZENIA_LEGENDY
     czarno_biale: bool = False
+    obrazy: list = field(default_factory=list)    # skale obrazów z całym obszarem
+    obraz_dpi: int = 300
+    obraz_formaty: list = field(default_factory=lambda: ["png"])   # klucze z FORMATY_OBRAZU
+    obraz_podzial: bool = False   # duże obrazy w częściach do OBRAZ_CZESC_PX
 
     @property
     def kafle(self):
@@ -158,7 +174,9 @@ class Zadanie:
         return {"folder": self.folder, "nazwa": self.nazwa, "rog1": list(self.p1), "rog2": list(self.p2),
                 "arkusze": self.arkusze, "zestawy": [{"skala": s, "format": p} for s, p in self.zestawy],
                 "warstwy": sorted(self.warstwy), "podklady": self.podklady, "dpi": self.dpi,
-                "uzyj_pobranych": self.uzyj_pobranych, "legenda": self.legenda, "czarno_biale": self.czarno_biale}
+                "uzyj_pobranych": self.uzyj_pobranych, "legenda": self.legenda, "czarno_biale": self.czarno_biale,
+                "obrazy": self.obrazy, "obraz_dpi": self.obraz_dpi, "obraz_formaty": self.obraz_formaty,
+                "obraz_podzial": self.obraz_podzial}
 
 
 def _punkt(v):
@@ -203,8 +221,18 @@ def zadanie_ze_slownika(d):
         if paper not in FORMATY_ZESTAWOW:
             raise ValueError(f"format kartek zestawu musi być A4 albo A3, a jest {paper}")
         zestawy.append((geo.parse_scale(str(z["skala"])), paper))
-    if not arkusze and not zestawy:
-        raise ValueError("nie wybrano żadnych wydruków (pojedynczych arkuszy ani zestawów)")
+    obrazy = list(dict.fromkeys(geo.parse_scale(str(s)) for s in d.get("obrazy") or []))
+    if not arkusze and not zestawy and not obrazy:
+        raise ValueError("nie wybrano żadnych wydruków (pojedynczych arkuszy, zestawów ani obrazów)")
+    formaty = {str(f).strip().lower() for f in d.get("obraz_formaty") or ["png"]}
+    zle = formaty - set(FORMATY_OBRAZU)
+    if zle:
+        raise ValueError(f"nieznany format obrazu: {', '.join(sorted(zle))} (dozwolone: {', '.join(FORMATY_OBRAZU)})")
+    if obrazy and not formaty:
+        raise ValueError("wybierz format obrazu (PNG albo GeoTIFF)")
+    obraz_dpi = int(d.get("obraz_dpi") or 300)
+    if obraz_dpi not in DPI_OBRAZU:
+        raise ValueError(f"rozdzielczość obrazu musi wynosić {', '.join(map(str, DPI_OBRAZU))} dpi")
 
     if d.get("warstwy") is not None:
         warstwy = set(d["warstwy"])
@@ -213,6 +241,7 @@ def zadanie_ze_slownika(d):
             raise ValueError(f"nieznane warstwy: {', '.join(sorted(zle))}")
     else:
         warstwy = set(meta["layers"]) if meta else set(DOMYSLNE_WARSTWY)
+    warstwy = normalizuj(warstwy)
     dpi = int(d.get("dpi") or 300)
     if dpi not in EXPORT_TIME:
         raise ValueError("rozdzielczość musi wynosić 300 albo 600 dpi")
@@ -224,7 +253,8 @@ def zadanie_ze_slownika(d):
     if legenda is not None and legenda not in POLOZENIA_LEGENDY:
         raise ValueError(f"nieznane położenie legendy: {legenda} (dozwolone: {', '.join(POLOZENIA_LEGENDY)})")
     return Zadanie(folder, nazwa, p1, p2, arkusze, zestawy, warstwy, podklady, dpi,
-                   bool(d.get("uzyj_pobranych", True)), legenda, bool(d.get("czarno_biale", False)))
+                   bool(d.get("uzyj_pobranych", True)), legenda, bool(d.get("czarno_biale", False)),
+                   obrazy, obraz_dpi, [f for f in FORMATY_OBRAZU if f in formaty], bool(d.get("obraz_podzial")))
 
 
 # --- plan ----------------------------------------------------------------------------------------
@@ -242,6 +272,7 @@ class Plan:
     box: tuple
     singles: list
     sets: list
+    obrazy: list              # geo.Obraz
     files: list               # (nazwa pliku bez rozszerzenia, Sheet)
     data_box: tuple
     need: set                 # opcje wymagające danych
@@ -273,25 +304,69 @@ class Plan:
             n += len(singles) + len(sets)
         return n
 
+    def liczba_obrazow(self, podklady):
+        return sum(pk.pasuje(pk.PO_KLUCZU[key], o.scale) for key in podklady for o in self.obrazy)
+
+    def liczba_wydrukow(self, podklady):
+        return self.liczba_pdf(podklady) + self.liczba_obrazow(podklady)
+
     def czas_eksportu(self, podklady):
         a3_equiv = sum(geo.PAPER[s.paper][0] * geo.PAPER[s.paper][1] / (420 * 297)
                        for key in podklady for _, s in self.files if pk.pasuje(pk.PO_KLUCZU[key], s.scale))
+        obrazy = sum(czas_obrazu(o) for key in podklady for o in self.obrazy if pk.pasuje(pk.PO_KLUCZU[key], o.scale))
         # z testów: ok. 45 s na arkusz A3 w wariancie wg skali przy 300 dpi, inne podkłady podobnie
-        return {d: max(1, math.ceil(a3_equiv * 45 * EXPORT_TIME[d] / 60)) for d in EXPORT_TIME}
+        return {d: max(1, math.ceil((a3_equiv * 45 * EXPORT_TIME[d] + obrazy) / 60)) for d in EXPORT_TIME}
+
+
+def czas_obrazu(o):
+    """Szacowany czas eksportu obrazu z jednym podkładem [s]."""
+    w, h = o.size
+    return w * h / (420 * 297) * 45 * OBRAZ_CZAS[o.dpi]
+
+
+def ram_obrazu(o):
+    """Szacowana pamięć RAM [MB] potrzebna do eksportu największej części obrazu."""
+    return OBRAZ_RAM_MB + max(p.mpx for p in o.parts) * OBRAZ_RAM_NA_MPX
+
+
+def wolna_pamiec_mb():
+    """Dostępna pamięć RAM [MB] albo None, gdy nie da się jej odczytać."""
+    if sys.platform == "win32":
+        import ctypes
+
+        class Stan(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + \
+                       [(n, ctypes.c_ulonglong) for n in ("ullTotalPhys", "ullAvailPhys", "ullTotalPageFile",
+                                                          "ullAvailPageFile", "ullTotalVirtual", "ullAvailVirtual",
+                                                          "ullAvailExtendedVirtual")]
+        st = Stan()
+        st.dwLength = ctypes.sizeof(Stan)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            return None
+        return st.ullAvailPhys / 1e6
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) / 1e3
+    except OSError:
+        pass
+    return None
 
 
 def przygotuj(z):
     box = geo.ll_box_to_2180(z.p1, z.p2)
     singles = [geo.plan_single(p, box) for p in z.arkusze]
     sets = [geo.plan_tiles(paper, scale, box, i) for i, (scale, paper) in enumerate(z.zestawy, 1)]
+    obrazy = [geo.plan_image(scale, z.obraz_dpi, box, z.obraz_podzial) for scale in z.obrazy]
     sheets = singles + [s for ts in sets for s in ts.sheets]
-    data_box = geo.grow(geo.union([s.extent for s in sheets]), 500)
+    data_box = geo.grow(geo.union([s.extent for s in sheets] + [o.extent for o in obrazy]), 500)
     need = z.warstwy & DATA_KEYS
     mag = magazyn.Magazyn(folder_magazynu())
     cells = magazyn.komorki(data_box)
     keys = magazyn.klucze(need)
     brak = set(cells) if keys and not z.uzyj_pobranych else set().union(*(mag.brakujace(k, cells) for k in keys))
-    return Plan(box, singles, sets, file_plan(z.slug, singles, sets), data_box, need, wczytaj_meta(z.out_dir), mag,
+    return Plan(box, singles, sets, obrazy, file_plan(z.slug, singles, sets), data_box, need, wczytaj_meta(z.out_dir), mag,
                 cells, brak, {k: len(mag.brakujace(k, cells)) for k in magazyn.KAFLE}, mag.stan(keys, cells),
                 magazyn.liczba_zapytan_osm(mag, need, cells, not z.uzyj_pobranych))
 
@@ -308,6 +383,38 @@ def opis_zestawu(ts):
     cw, ch = geo.size_km(ts.coverage)
     return (f"{ts.rows * ts.cols} kartek {ts.paper} {orient_pl(ts.orientation)}, "
             f"{ts.cols} kolumn × {ts.rows} rzędów, po sklejeniu mapa {cw:.1f} × {ch:.1f} km")
+
+
+def mb(x):
+    return f"{x / 1000:.1f} GB" if x >= 1000 else f"{x:.0f} MB"
+
+
+def duzy_obraz(o):
+    return len(o.parts) == 1 and o.mpx > geo.OBRAZ_CZESC_PX ** 2 / 1e6
+
+
+def tys(n):
+    return f"{n:,.0f}".replace(",", " ")
+
+
+def opis_obrazu(o, formaty):
+    w, h = o.size
+    text = (f"{o.dpi} dpi: {tys(o.width)} × {tys(o.height)} px ({tys(o.mpx)} Mpx), mapa {w / 10:.0f} × {h / 10:.0f} cm, "
+            f"{' + '.join(FORMATY_OBRAZU[f] for f in formaty)}, ok. {mb(o.mpx * OBRAZ_MB_NA_MPX * len(formaty))} "
+            "na podkład")
+    if len(o.parts) > 1:
+        text += (f"; {len(o.parts)} części ({o.cols} kolumn × {o.rows} rzędów) do "
+                 f"{tys(geo.OBRAZ_CZESC_PX)} × {tys(geo.OBRAZ_CZESC_PX)} px")
+        if o.width * o.height > geo.OBRAZ_MAX_PX:
+            text += " – za duży na jeden plik, dzielony zawsze"
+    return text
+
+
+def ostrzezenie_obrazu(o):
+    wolne = wolna_pamiec_mb()
+    return (f"eksport potrzebuje ok. {mb(ram_obrazu(o))} pamięci RAM"
+            + (f" (dostępne teraz: {mb(wolne)})" if wolne is not None else "")
+            + f" i potrwa ok. {max(1, math.ceil(czas_obrazu(o) / 60))} min na każdy podkład")
 
 
 def opis_osm(plan):
@@ -371,10 +478,19 @@ def opis(z, plan):
         else:
             extra = ", przy zestawach osobna kartka na końcu PDF zestawu" if plan.sets else ""
         lines.append(f"Legenda: {POLOZENIA_LEGENDY[z.legenda]}{extra}")
+    for o in plan.obrazy:
+        lines.append(f"Obraz {geo.fmt_scale(o.scale)}, {opis_obrazu(o, z.obraz_formaty)}")
+        if duzy_obraz(o):
+            lines.append(f"  ! Duży obraz: {ostrzezenie_obrazu(o)}. Rozważ dzielenie na części.")
     if z.czarno_biale:
         lines.append("Wydruki czarno-białe (skala szarości)")
-    lines.append(f"Wydruki: {plan.liczba_pdf(z.podklady, z.legenda)} plików PDF, {z.dpi} dpi, "
-                 f"eksport ok. {plan.czas_eksportu(z.podklady)[z.dpi]} min")
+    co = []
+    if plan.liczba_pdf(z.podklady):
+        co.append(f"{plan.liczba_pdf(z.podklady)} plików PDF, {z.dpi} dpi")
+    if plan.liczba_obrazow(z.podklady):
+        co.append(f"obrazy: {plan.liczba_obrazow(z.podklady)}"
+                  + (" (legenda w osobnym pliku PNG)" if z.legenda == geo.LEGENDA_KARTKA else ""))
+    lines.append(f"Wydruki: {', '.join(co) or 'brak'}, eksport ok. {plan.czas_eksportu(z.podklady)[z.dpi]} min")
     return lines
 
 
@@ -400,19 +516,27 @@ def wolne_mb(folder):
 def pytania(z, plan):
     """Pytania do potwierdzenia przed startem: (treść, domyślna odpowiedź). Odpowiedź „nie” przerywa generowanie."""
     out = []
-    if not plan.liczba_pdf(z.podklady, z.legenda):
+    if not plan.liczba_wydrukow(z.podklady):
         out.append(("Żaden wydruk nie pasuje do wybranych podkładów (za mała skala), powstanie tylko projekt QGIS. "
                     "Kontynuować?", False))
     if os.path.exists(z.qgz):
         out.append((f"Projekt QGIS {z.qgz} już istnieje. Zostanie nadpisany, a zmiany wprowadzone w nim ręcznie "
                     "przepadną. Nadpisać?", False))
-    mb = do_pobrania_mb(z, plan)
-    if mb:
+    for o in plan.obrazy:
+        if duzy_obraz(o):
+            wolne = wolna_pamiec_mb()
+            malo = wolne is not None and ram_obrazu(o) > wolne
+            out.append((f"Obraz {geo.fmt_scale(o.scale)} ma {tys(o.width)} × {tys(o.height)} px ({tys(o.mpx)} Mpx): "
+                        f"{ostrzezenie_obrazu(o)}." + (" To może być za mało pamięci." if malo else "")
+                        + f" Można go podzielić na części do {tys(geo.OBRAZ_CZESC_PX)} × {tys(geo.OBRAZ_CZESC_PX)} px "
+                        "(opcja dzielenia obrazów). Kontynuować bez dzielenia?", not malo))
+    do_pobrania = do_pobrania_mb(z, plan)
+    if do_pobrania:
         # zapas na niedokładny szacunek (gęstość danych OSM bywa różna) i pliki pośrednie pobierania
-        potrzeba = mb * 1.5 + 50
+        potrzeba = do_pobrania * 1.5 + 50
         wolne = wolne_mb(plan.magazyn.folder)
         brak = " To może być za mało." if wolne < potrzeba else ""
-        out.append((f"Do pobrania ok. {mb:.0f} MB. Z zapasem potrzeba {potrzeba:.0f} MB wolnego miejsca na dysku "
+        out.append((f"Do pobrania ok. {do_pobrania:.0f} MB. Z zapasem potrzeba {potrzeba:.0f} MB wolnego miejsca na dysku "
                     f"z magazynem danych ({plan.magazyn.folder}), wolne jest {wolne:.0f} MB.{brak} "
                     "Czy jest tyle miejsca i pobrać dane?", not brak))
     return out
@@ -437,7 +561,7 @@ def attribution(keys, date, podklad, poziomice=()):
     parts = [podklad.zrodlo] if podklad.zrodlo else []
     if "cieniowanie" in keys and (not podklad.zrodlo or "GUGiK" not in podklad.zrodlo):
         parts.append("cieniowanie terenu © GUGiK")
-    if keys & set(GDOS_LAYERS):
+    if keys & GDOS_KEYS:
         parts.append("formy ochrony przyrody: GDOŚ")
     if keys & (BDL_KEYS | DRZEWOSTANY_KEYS):
         parts.append("Lasy Państwowe (Bank Danych o Lasach)")
@@ -488,7 +612,7 @@ def wykonaj(z, plan):
     podklady = []   # (Podklad, plik VRT albo None)
     for key in z.podklady:
         p = pk.PO_KLUCZU[key]
-        if not plan.liczba_pdf([key], z.legenda):
+        if not plan.liczba_wydrukow([key]):
             print(f"  ! {p.label}: żaden wydruk nie mieści się w zakresie skal – pomijam ten podkład")
             continue
         if p.magazyn and mag.brakujace(p.magazyn, plan.cells):
@@ -509,7 +633,8 @@ def wykonaj(z, plan):
     import wydruki
     qgz = z.qgz
     proj = projekt.zbuduj_projekt(qgz, mag.gpkg, magazyn.warstwy_gpkg(plan.need), podklady,
-                                  "cieniowanie" in z.warstwy, plan.box, z.nazwa, z.czarno_biale)
+                                  "cieniowanie" in z.warstwy, plan.box, z.nazwa, z.czarno_biale,
+                                  filtry(z.warstwy))
     print(f"  Projekt: {qgz}")
     # wcześniejsze wydruki zostają; nadpisywane są tylko pliki o tej samej nazwie
     zrodla = complete | ({"cieniowanie"} & z.warstwy)
@@ -517,11 +642,14 @@ def wykonaj(z, plan):
     done = wydruki.generuj(proj, plan.files, plan.sets, out_dir, slug, z.nazwa,
                            "siatka" in z.warstwy, "siatka_geo" in z.warstwy,
                            [(p, attribution(zrodla, stan, p, poziomice)) for p, _ in podklady],
-                           z.dpi, z.legenda, z.czarno_biale)
+                           z.dpi, z.legenda, z.czarno_biale, plan.obrazy, z.obraz_formaty)
 
     header("Gotowe")
-    print(f"  {len(done)} plików PDF w {os.path.join(out_dir, 'wydruki')}")
-    print("  Drukuj w rzeczywistym rozmiarze (100%), bez dopasowania do strony.")
+    pdf = sum(p.endswith(".pdf") for p in done)
+    print(f"  {pdf} plików PDF" + (f", {len(done) - pdf} plików obrazów" if len(done) > pdf else "")
+          + f" w {os.path.join(out_dir, 'wydruki')}")
+    if pdf:
+        print("  Drukuj w rzeczywistym rozmiarze (100%), bez dopasowania do strony.")
     if failed:
         print(f"  ! Nie pobrano: {', '.join(failed)} – tych danych brakuje na mapach. Uruchom ponownie później, "
               "program dobierze tylko brakujące.")

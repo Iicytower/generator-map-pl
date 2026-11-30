@@ -20,7 +20,7 @@ import geo
 import magazyn
 import podklady as pk
 import zadanie as zd
-from warstwy import OPCJE
+from warstwy import OPCJE, normalizuj
 
 ZASIEG_INFO = "[Polska] – dane dostępne tylko w Polsce, [świat] – na całym świecie"
 
@@ -113,21 +113,69 @@ class Okno(QWidget):
         v.addLayout(row_zes)
         v.addWidget(self.zestawy)
 
+        # --- obrazy
+        self.obrazy = QListWidget()
+        self.obrazy.setMinimumHeight(50)
+        self.obrazy.setMaximumHeight(90)
+        self.skala_obrazu = QLineEdit("1:25 000")
+        btn_dodaj = QPushButton("Dodaj")
+        btn_dodaj.clicked.connect(self.dodaj_obraz)
+        btn_usun = QPushButton("Usuń zaznaczony")
+        btn_usun.clicked.connect(self.usun_obraz)
+        row_obr = QHBoxLayout()
+        row_obr.addWidget(QLabel("Skala:"))
+        row_obr.addWidget(self.skala_obrazu)
+        row_obr.addWidget(btn_dodaj)
+        row_obr.addWidget(btn_usun)
+        self.formaty_obrazu = {}
+        row_fmt = QHBoxLayout()
+        row_fmt.addWidget(QLabel("Format:"))
+        for key, label in zd.FORMATY_OBRAZU.items():
+            cb = QCheckBox(label)
+            cb.setChecked(key == "png")
+            cb.toggled.connect(self.odswiez)
+            row_fmt.addWidget(cb)
+            self.formaty_obrazu[key] = cb
+        self.dpi_obrazu = QComboBox()
+        for d in zd.DPI_OBRAZU:
+            self.dpi_obrazu.addItem(f"{d} dpi", d)
+        self.dpi_obrazu.setCurrentIndex(self.dpi_obrazu.findData(300))
+        self.dpi_obrazu.currentIndexChanged.connect(self.odswiez)
+        row_fmt.addWidget(QLabel("Rozdzielczość:"))
+        row_fmt.addWidget(self.dpi_obrazu)
+        row_fmt.addStretch()
+        self.podzial_obrazu = QCheckBox(f"Dziel duże obrazy na części do {zd.tys(geo.OBRAZ_CZESC_PX)} × "
+                                        f"{zd.tys(geo.OBRAZ_CZESC_PX)} px (każda z własną georeferencją)")
+        self.podzial_obrazu.toggled.connect(self.odswiez)
+        box_obr = QGroupBox("Obrazy z całym obszarem w podanej skali (PNG / GeoTIFF, bez strat jakości)")
+        v = QVBoxLayout(box_obr)
+        v.addLayout(row_obr)
+        v.addWidget(self.obrazy)
+        v.addLayout(row_fmt)
+        v.addWidget(self.podzial_obrazu)
+        hint = QLabel("Obraz ma georeferencję w PL-1992 (GeoTIFF w pliku, PNG w plikach .pgw i .aux.xml), więc "
+                      "otworzy się we właściwym miejscu w QGIS i aplikacjach z mapami offline. Legenda jak na "
+                      "arkuszach – w rogu obrazu albo w osobnym pliku PNG.")
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+
         # --- warstwy
         self.warstwy = QTreeWidget()
         self.warstwy.setHeaderHidden(True)
         self.warstwy.setMinimumHeight(420)
-        groups = {}
+        groups, items = {}, {}
         for o in OPCJE:
             if o.group not in groups:
                 g = QTreeWidgetItem(self.warstwy, [o.group])
                 g.setFlags(g.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsAutoTristate)
                 g.setExpanded(True)
                 groups[o.group] = g
-            it = QTreeWidgetItem(groups[o.group], [o.opis])
-            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it = QTreeWidgetItem(items[o.parent] if o.parent else groups[o.group], [o.opis])
+            # warstwa z częściami: zaznaczenie zaznacza wszystkie części, stan wynika z części
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsAutoTristate)
             it.setData(0, ROLE, o.key)
             it.setCheckState(0, CHECKED if o.default else UNCHECKED)
+            items[o.key] = it
         self.warstwy.itemChanged.connect(self.odswiez)
         box_warstwy = QGroupBox("Warstwy")
         v = QVBoxLayout(box_warstwy)
@@ -213,7 +261,7 @@ class Okno(QWidget):
 
         form = QWidget()
         v = QVBoxLayout(form)
-        for w in (box_obszar, box_ark, box_zes, box_warstwy, box_podklady, box_opcje, box_mag, box_pods):
+        for w in (box_obszar, box_ark, box_zes, box_obr, box_warstwy, box_podklady, box_opcje, box_mag, box_pods):
             v.addWidget(w)
         v.addStretch()
         scroll = QScrollArea()
@@ -271,10 +319,7 @@ class Okno(QWidget):
     # --- formularz ------------------------------------------------------------------------------
 
     def slownik(self):
-        keys = []
-        for i in range(self.warstwy.topLevelItemCount()):
-            g = self.warstwy.topLevelItem(i)
-            keys += [g.child(j).data(0, ROLE) for j in range(g.childCount()) if g.child(j).checkState(0) == CHECKED]
+        keys = sorted(normalizuj(it.data(0, ROLE) for it in self.elementy_warstw() if it.checkState(0) == CHECKED))
         return {
             "folder": self.folder.text(), "nazwa": self.nazwa.currentText(),
             "rog1": self.rog1.text(), "rog2": self.rog2.text(),
@@ -285,6 +330,10 @@ class Okno(QWidget):
             "uzyj_pobranych": self.uzyj.isChecked(),
             "legenda": self.rog_legendy.currentData() if self.legenda.isChecked() else None,
             "czarno_biale": self.czarno_biale.isChecked(),
+            "obrazy": [self.obrazy.item(i).data(ROLE) for i in range(self.obrazy.count())],
+            "obraz_formaty": [k for k, cb in self.formaty_obrazu.items() if cb.isChecked()],
+            "obraz_dpi": self.dpi_obrazu.currentData(),
+            "obraz_podzial": self.podzial_obrazu.isChecked(),
         }
 
     def wypelnij(self, d):
@@ -304,6 +353,17 @@ class Okno(QWidget):
             self.zestawy.clear()
             for z in d["zestawy"]:
                 self.dodaj_pozycje(int(geo.parse_scale(str(z["skala"]))), str(z.get("format") or "A3").upper())
+        if "obrazy" in d:
+            self.obrazy.clear()
+            for scale in d["obrazy"]:
+                self.dodaj_obraz_pozycje(geo.parse_scale(str(scale)))
+        if d.get("obraz_formaty") is not None:
+            for k, cb in self.formaty_obrazu.items():
+                cb.setChecked(k in [str(f).lower() for f in d["obraz_formaty"]])
+        if d.get("obraz_dpi"):
+            self.dpi_obrazu.setCurrentIndex(max(0, self.dpi_obrazu.findData(int(d["obraz_dpi"]))))
+        if "obraz_podzial" in d:
+            self.podzial_obrazu.setChecked(bool(d["obraz_podzial"]))
         if d.get("warstwy") is not None:
             self.ustaw_warstwy(set(d["warstwy"]))
         if "uzyj_pobranych" in d:
@@ -324,12 +384,23 @@ class Okno(QWidget):
                 self.rog_legendy.setCurrentIndex(max(0, self.rog_legendy.findData(d["legenda"])))
         self.odswiez()
 
+    def elementy_warstw(self):
+        """Elementy drzewa z kluczem warstwy (bez nagłówków grup), także części warstw."""
+        out, stack = [], [self.warstwy.topLevelItem(i) for i in range(self.warstwy.topLevelItemCount())]
+        while stack:
+            it = stack.pop()
+            if it.data(0, ROLE):
+                out.append(it)
+            stack += [it.child(j) for j in range(it.childCount())]
+        return out
+
     def ustaw_warstwy(self, keys):
+        keys = normalizuj(keys)
         self.warstwy.blockSignals(True)
-        for i in range(self.warstwy.topLevelItemCount()):
-            g = self.warstwy.topLevelItem(i)
-            for j in range(g.childCount()):
-                g.child(j).setCheckState(0, CHECKED if g.child(j).data(0, ROLE) in keys else UNCHECKED)
+        # tylko liście: stan warstw z częściami i grup wynika z ich elementów
+        for it in self.elementy_warstw():
+            if not it.childCount():
+                it.setCheckState(0, CHECKED if it.data(0, ROLE) in keys else UNCHECKED)
         self.warstwy.blockSignals(False)
 
     def wczytaj_liste_obszarow(self):
@@ -386,6 +457,26 @@ class Okno(QWidget):
             self.zestawy.takeItem(self.zestawy.row(it))
         self.odswiez()
 
+    def dodaj_obraz_pozycje(self, scale):
+        it = QListWidgetItem()
+        it.setData(ROLE, scale)
+        self.obrazy.addItem(it)
+
+    def dodaj_obraz(self):
+        try:
+            scale = geo.parse_scale(self.skala_obrazu.text())
+        except ValueError as e:
+            QMessageBox.warning(self, "Skala", f"Nieprawidłowa skala: {e}")
+            return
+        if scale not in [self.obrazy.item(i).data(ROLE) for i in range(self.obrazy.count())]:
+            self.dodaj_obraz_pozycje(scale)
+        self.odswiez()
+
+    def usun_obraz(self):
+        for it in self.obrazy.selectedItems():
+            self.obrazy.takeItem(self.obrazy.row(it))
+        self.odswiez()
+
     def odswiez(self, *_):
         d = self.slownik()
         box = None
@@ -410,6 +501,12 @@ class Okno(QWidget):
                 if ts.rows * ts.cols > zd.DUZO_KARTEK:
                     text += " – dużo kartek"
             self.zestawy.item(i - 1).setText(text)
+        for i, scale in enumerate(d["obrazy"]):
+            text = geo.fmt_scale(scale)
+            if box:
+                o = geo.plan_image(scale, d["obraz_dpi"], box, d["obraz_podzial"])
+                text += f", {zd.opis_obrazu(o, d['obraz_formaty'])}" + (" – duży obraz" if zd.duzy_obraz(o) else "")
+            self.obrazy.item(i).setText(text)
 
         try:
             z = zd.zadanie_ze_slownika(d)

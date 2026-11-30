@@ -14,6 +14,7 @@ from qgis.core import (
 from qgis.PyQt.QtCore import QSize
 from qgis.PyQt.QtCore import Qt, QPointF
 from qgis.PyQt.QtGui import QColor, QFont, QFontMetricsF, QPolygonF
+from osgeo import gdal, osr
 
 from geo import (LEGENDA_KARTKA, LEGENDA_KARTKA_MARGIN, LEGENDA_KARTKA_PAPER, PAPER, TILE_OVERLAP, fmt_scale,
                  scalebar_segment)
@@ -69,6 +70,13 @@ def fit_size(text, width, size, smallest=3.5):
     return max(smallest, min(size, width / per_pt * 0.97)) if per_pt else size
 
 
+def text_width(text, size):
+    """Szerokość jednowierszowego tekstu [mm] przy piśmie size [pt]."""
+    f = font(size)
+    f.setPixelSize(100)
+    return QFontMetricsF(f).horizontalAdvance(text) / 100 * 0.3528 * size
+
+
 def add_label(layout, text, x, y, w, h, fmt, valign=Qt.AlignTop):
     item = QgsLayoutItemLabel(layout)
     item.setText(text)
@@ -107,7 +115,7 @@ def add_grid(mp, scale):
     grid.setAnnotationEnabled(True)
     grid.setAnnotationFormat(QgsLayoutItemMapGrid.CustomFormat)
     grid.setAnnotationExpression("format_number(@grid_number / 1000, 0)")
-    grid.setAnnotationTextFormat(text_format(6, color="#303030"))
+    grid.setAnnotationTextFormat(text_format(6, bold=True, color="#303030"))
     for side in (QgsLayoutItemMapGrid.Left, QgsLayoutItemMapGrid.Right, QgsLayoutItemMapGrid.Top,
                  QgsLayoutItemMapGrid.Bottom):
         grid.setAnnotationPosition(QgsLayoutItemMapGrid.InsideMapFrame, side)
@@ -132,7 +140,7 @@ def add_graticule(mp, scale, czarno_biale=False):
     grid.setAnnotationEnabled(True)
     grid.setAnnotationFormat(QgsLayoutItemMapGrid.DegreeMinute)
     grid.setAnnotationPrecision(0)
-    grid.setAnnotationTextFormat(text_format(6, color="#303030" if czarno_biale else "#1e3c96"))
+    grid.setAnnotationTextFormat(text_format(6, bold=True, color="#303030" if czarno_biale else "#1e3c96"))
     for side in (QgsLayoutItemMapGrid.Left, QgsLayoutItemMapGrid.Right, QgsLayoutItemMapGrid.Top,
                  QgsLayoutItemMapGrid.Bottom):
         grid.setAnnotationPosition(QgsLayoutItemMapGrid.InsideMapFrame, side)
@@ -345,6 +353,108 @@ def build_layout(proj, sheet, name, area_name, basemap, attribution, grid, grid_
     return layout
 
 
+def build_image_layout(proj, img, whole, name, basemap, attribution, grid, grid_geo, legenda, czarno_biale=False):
+    """Obraz (albo jego część) bez marginesów: mapa na całej stronie, legenda albo skala w rogu i opis źródeł
+    na półprzezroczystym tle u dołu. Przy podziale każdy z tych elementów jest tylko na części w swoim rogu."""
+    W, H = img.size
+    layout = QgsPrintLayout(proj)
+    layout.initializeDefaults()
+    layout.setName(name)
+    layout.pageCollection().page(0).setPageSize(QgsLayoutSize(W, H))
+
+    mp = QgsLayoutItemMap(layout)
+    layers = map_layers(proj, basemap)
+    mp.setLayers(layers)
+    mp.setKeepLayerSet(True)
+    mp.attemptMove(QgsLayoutPoint(0, 0))
+    mp.attemptResize(QgsLayoutSize(W, H))
+    mp.setCrs(proj.crs())
+    mp.setExtent(QgsRectangle(*img.extent))
+    mp.setFrameEnabled(False)
+    layout.addLayoutItem(mp)
+    if grid:
+        add_grid(mp, img.scale)
+    if grid_geo:
+        add_graticule(mp, img.scale, czarno_biale)
+
+    # przy podziale opis źródeł tylko na lewej dolnej części, a skala na prawej dolnej (albo w legendzie),
+    # żeby po złożeniu części nie było ich na łączeniach
+    bottom = img.row == img.rows - 1
+    strip = 3.4
+    if bottom and img.col == 0:
+        size = fit_size(attribution, W - 4, 5.5)
+        add_box(layout, 0, H - strip, min(W, text_width(attribution, size) + 3), strip, alpha=200)
+        add_label(layout, attribution, 1.5, H - strip, W - 3, strip, text_format(size, color="#404040"),
+                  valign=Qt.AlignVCenter)
+
+    corner_legend = legenda and legenda != LEGENDA_KARTKA
+    if corner_legend and img.col == (0 if legenda[0] == "l" else img.cols - 1) and \
+            img.row == (0 if legenda[1] == "g" else img.rows - 1):
+        corner = (0 if legenda[0] == "l" else W, 0 if legenda[1] == "g" else H,
+                  "left" if legenda[0] == "l" else "right", "top" if legenda[1] == "g" else "bottom")
+        # legenda pokazuje symbole z całego obrazu, także przy podziale na części
+        add_legend(layout, proj, mp, layers, whole, W, H, corner, bottom_gap=strip + 2)
+    elif not corner_legend and bottom and img.col == img.cols - 1:
+        add_scale(layout, mp, img.scale, W, (W, H, "right", "bottom"), pad_y=strip + 2)
+    return layout
+
+
+def export_image(layout, img, base, formaty, dpi=None):
+    """Eksport układu do base.png i/lub base.tif (bezstratnie). Z img (geo.Obraz) – z georeferencją w PL-1992
+    (GeoTIFF: w pliku; PNG: plik .pgw i .png.aux.xml); bez img – zwykły PNG w rozdzielczości dpi.
+    Zwraca listę zapisanych plików."""
+    os.makedirs(os.path.dirname(base), exist_ok=True)
+    png = base + ".png"
+    s = QgsLayoutExporter.ImageExportSettings()
+    s.dpi = img.dpi if img else dpi
+    if img:
+        s.imageSize = QSize(img.width, img.height)
+    exporter = QgsLayoutExporter(layout)
+    res = exporter.exportToImage(png, s)
+    if res != QgsLayoutExporter.Success:
+        error = exporter.errorMessage() if hasattr(exporter, "errorMessage") else ""
+        # MemoryError: Qt nie przydzielił pamięci na obraz
+        print(f"    ! eksport {png} nieudany: {res} {error}", file=sys.stderr)
+        return []
+    if not img:
+        return [png]
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(2180)
+    x0, y0, x1, y1 = img.extent
+    px = img.px_m
+    done = []
+    if "tif" in formaty:
+        tif = base + ".tif"
+        try:
+            ok = gdal.Translate(tif, png, format="GTiff", outputSRS=srs.ExportToWkt(), outputBounds=[x0, y1, x1, y0],
+                                bandList=[1, 2, 3],  # bez kanału alfa – mapa jest nieprzezroczysta
+                                creationOptions=["COMPRESS=DEFLATE", "PREDICTOR=2", "TILED=YES", "BIGTIFF=IF_SAFER"])
+        except RuntimeError as e:
+            ok = None
+            print(f"    ! zapis {tif} nieudany: {e}", file=sys.stderr)
+        if ok:
+            ok = None  # zamknięcie pliku
+            done.append(tif)
+    if "png" in formaty:
+        with open(base + ".pgw", "w") as f:
+            f.write("\n".join(repr(v) for v in (px, 0.0, 0.0, -px, x0 + px / 2, y1 - px / 2)) + "\n")
+        # układ współrzędnych w pliku pomocniczym GDAL (.png.aux.xml) – QGIS i inne programy GIS czytają go z .pgw
+        ds = gdal.Open(png)
+        ds.SetProjection(srs.ExportToWkt())
+        ds = None
+        done.append(png)
+    else:
+        os.remove(png)
+    return done
+
+
+def image_fname(slug, img, part=None):
+    name = f"{slug}_obraz_1-{img.scale}"
+    if part is not None and len(img.parts) > 1:
+        name += f"_r{part.row + 1}k{part.col + 1}"
+    return name
+
+
 def liczba(n, jeden, kilka, wiele):
     if n == 1:
         return f"1 {jeden}"
@@ -438,6 +548,10 @@ def export(layouts, pdf, dpi):
         error = exporter.errorMessage() if hasattr(exporter, "errorMessage") else ""
     else:
         res, error = QgsLayoutExporter.exportToPdf(Kolejka(layouts), pdf, s)
+    # GDAL zostawia plik PAM po dopisaniu georeferencji; PDF go nie potrzebuje
+    aux = pdf + ".aux.xml"
+    if os.path.exists(aux):
+        os.remove(aux)
     if res != QgsLayoutExporter.Success:
         print(f"    ! eksport {pdf} nieudany: {res} {error}", file=sys.stderr)
         return False
@@ -448,24 +562,29 @@ def set_fname(slug, ts):
     return f"{slug}_zestaw{ts.sheets[0].set_nr}_{ts.rows * ts.cols}x{ts.paper}_1-{ts.scale}"
 
 
-def generuj(proj, plan, sets, out_dir, slug, area_name, grid, grid_geo, basemaps, dpi, legenda, czarno_biale=False):
+def generuj(proj, plan, sets, out_dir, slug, area_name, grid, grid_geo, basemaps, dpi, legenda, czarno_biale=False,
+            obrazy=(), obraz_formaty=("png",)):
     """plan: lista (nazwa pliku bez rozszerzenia, Sheet); sets: zestawy kartek; basemaps: lista (Podklad, opis
     źródeł na marginesie) – każdy to wariant wydruków; legenda: None, róg arkusza albo LEGENDA_KARTKA;
     czarno_biale: tylko do siatki kartograficznej i nazw plików – warstwy projektu są już w skali szarości.
     Każdy zestaw to jeden wielostronicowy PDF z kartką legendy na końcu (jeśli wybrano legendę); przy legendzie
     na osobnej kartce pojedynczy arkusz to PDF z kartką legendy jako drugą stroną.
-    Zwraca listę zapisanych PDF."""
+    obrazy: geo.Obraz – każdy (albo każda jego część) to plik PNG/GeoTIFF; przy legendzie na osobnej kartce legenda
+    obrazu to osobny plik PNG.
+    Zwraca listę zapisanych plików."""
     lm = proj.layoutManager()
     for old in list(lm.printLayouts()):
         lm.removeLayout(old)
     kartka = legenda == LEGENDA_KARTKA
     jobs = []
+    img_jobs = []   # (układ, geo.Obraz albo None dla legendy, ścieżka bez rozszerzenia, dpi)
     for basemap, attribution in basemaps:
         if basemap.warstwa and not proj.mapLayersByName(basemap.warstwa):
             print(f"    ! brak podkładu {basemap.warstwa} w projekcie – pomijam jego wydruki")
             continue
         skipped = [f for f, s in plan if s.kind == "single" and not pasuje(basemap, s.scale)]
         skipped += [set_fname(slug, ts) for ts in sets if not pasuje(basemap, ts.scale)]
+        skipped += [image_fname(slug, o) for o in obrazy if not pasuje(basemap, o.scale)]
         if skipped:
             print(f"    {basemap.warstwa}: pomijam wydruki w skali mniejszej niż {fmt_scale(basemap.max_skala)} "
                   f"(podkład jest w nich prawie pusty): {', '.join(skipped)}")
@@ -510,11 +629,30 @@ def generuj(proj, plan, sets, out_dir, slug, area_name, grid, grid_geo, basemaps
             elif legenda:
                 layouts.append(add(build_legend_sheet(proj, ts, title(fname) + " – legenda", area_name, attribution)))
             jobs.append((layouts, path(fname), sheet_dpi(ts.sheets[0], basemap, dpi)))
+        for o in obrazy:
+            if not pasuje(basemap, o.scale):
+                continue
+            for part in o.parts:
+                fname = image_fname(slug, o, part)
+                img_jobs.append((add(build_image_layout(proj, part, o, title(fname), basemap.warstwa, attribution,
+                                                        grid, grid_geo, legenda, czarno_biale)),
+                                 part, path(fname)[:-4], o.dpi))
+            if kartka:
+                fname = image_fname(slug, o) + "_legenda"
+                img_jobs.append((add(build_legend_page(
+                    proj, title(fname), f"{area_name} · {fmt_scale(o.scale)} · obraz – legenda", o.extent, o.scale,
+                    attribution)), None, path(fname)[:-4], o.dpi))
     proj.write()
     done = []
+    n = len(jobs) + len(img_jobs)
     for i, (layouts, pdf, d) in enumerate(jobs, 1):
         pages = f", {liczba(len(layouts), 'strona', 'strony', 'stron')}" if len(layouts) > 1 else ""
-        print(f"    [{i}/{len(jobs)}] {os.path.relpath(pdf, out_dir)} ({d} dpi{pages})")
+        print(f"    [{i}/{n}] {os.path.relpath(pdf, out_dir)} ({d} dpi{pages})")
         if export(layouts, pdf, d):
             done.append(pdf)
+    for i, (layout, img, base, d) in enumerate(img_jobs, len(jobs) + 1):
+        what = f"{img.width} × {img.height} px" if img else f"{d} dpi"
+        formats = obraz_formaty if img else ["png"]
+        print(f"    [{i}/{n}] {os.path.relpath(base, out_dir)}.{'/'.join(formats)} ({what})")
+        done += export_image(layout, img, base, formats, d)
     return done

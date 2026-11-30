@@ -8,7 +8,7 @@ from qgis.core import (
     QgsRuleBasedRenderer, QgsCategorizedSymbolRenderer, QgsRendererCategory,
     QgsSingleSymbolRenderer, QgsLineSymbol, QgsFillSymbol, QgsMarkerSymbol,
     QgsSimpleLineSymbolLayer, QgsSimpleFillSymbolLayer, QgsLinePatternFillSymbolLayer, QgsPointPatternFillSymbolLayer,
-    QgsSimpleMarkerSymbolLayer, QgsProperty, QgsSymbolLayer,
+    QgsSimpleMarkerSymbolLayer, QgsHashedLineSymbolLayer, QgsProperty, QgsSymbolLayer,
     QgsPalLayerSettings, QgsTextFormat, QgsTextBufferSettings, QgsVectorLayerSimpleLabeling,
     QgsReferencedRectangle, QgsRectangle, QgsUnitTypes, QgsDataSourceUri, QgsMergedFeatureRenderer,
     QgsNullSymbolRenderer, QgsHueSaturationFilter, QgsRenderContext,
@@ -101,7 +101,13 @@ def marker(**props):
     return symbol(QgsMarkerSymbol, QgsSimpleMarkerSymbolLayer.create({k: str(v) for k, v in props.items()}))
 
 
+# mnożnik wielkości wszystkich napisów na mapie (pełne wielkości były za duże na wydruku)
+LABEL_SCALE = 0.7
+
+
 def text_format(size, color="#202020", bold=False, italic=False, buffer=1.0):
+    size *= LABEL_SCALE
+    buffer *= LABEL_SCALE
     fmt = QgsTextFormat()
     font = QFont("Noto Sans")
     font.setBold(bold)
@@ -301,6 +307,11 @@ def style_pokrycie(lyr, czarno_biale=False):
                                                   "distance_y_unit": "MM", "displacement_x": "0.7",
                                                   "displacement_x_unit": "MM"})
     sand.setSubSymbol(marker(name="circle", size=0.35, color="181,140,60,255", outline_style="no"))
+    orchard = QgsPointPatternFillSymbolLayer.create({"distance_x": "2.2", "distance_y": "2.2", "distance_x_unit": "MM",
+                                                     "distance_y_unit": "MM", "displacement_x": "1.1",
+                                                     "displacement_x_unit": "MM"})
+    orchard.setSubSymbol(marker(name="circle", size=0.7, color="0,0,0,0", outline_color="56,142,60,255",
+                                outline_width=0.18))
     categorized(lyr, "rodzaj", [
         # w skali szarości jasna zieleń i beż dają prawie ten sam odcień: las ciemniejszy, pola bez wypełnienia
         ("las", "Las", area("#2e7d32", tint((0, 0, 0, 28) if czarno_biale else (120, 190, 110, 80)))),
@@ -308,6 +319,11 @@ def style_pokrycie(lyr, czarno_biale=False):
         ("pole", "Pola uprawne", symbol(QgsFillSymbol, tint((0, 0, 0, 0) if czarno_biale else (235, 215, 140, 70)))),
         ("bagno", "Bagna i mokradła", area("#4a7fa8", marsh)),
         ("piach", "Piaski, wydmy i wyrobiska", area("#b58c3c", sand)),
+        # w skali szarości łąka bez wypełnienia, jak pola: odróżnia ją od lasu
+        ("łąka", "Łąki i pastwiska", symbol(QgsFillSymbol, tint((0, 0, 0, 0) if czarno_biale else (170, 215, 120, 60)))),
+        ("sad", "Sady i winnice", symbol(QgsFillSymbol, tint((0, 0, 0, 0) if czarno_biale else (170, 215, 120, 60)),
+                                         orchard)),
+        ("wrzosowisko", "Wrzosowiska", symbol(QgsFillSymbol, tint((0, 0, 0, 18) if czarno_biale else (190, 140, 190, 60)))),
     ])
     # sąsiednie i nakładające się wielokąty lasu łączone, żeby wewnątrz kompleksu nie było linii podziału
     lyr.setRenderer(QgsMergedFeatureRenderer(lyr.renderer().clone()))
@@ -438,6 +454,271 @@ def style_sklepy(lyr):
                                                    outline_color="255,255,255,255", outline_width=0.18)))
 
 
+def style_schroniska(lyr):
+    red = "183,28,28,255"
+    # domek: ściana i dach
+    wall = QgsSimpleMarkerSymbolLayer.create({"name": "square", "size": "1.8", "color": red, "outline_style": "no",
+                                              "offset": "0,0.4"})
+    roof = QgsSimpleMarkerSymbolLayer.create({"name": "triangle", "size": "2.4", "color": red, "outline_style": "no",
+                                              "offset": "0,-0.95"})
+    lyr.setRenderer(QgsSingleSymbolRenderer(symbol(QgsMarkerSymbol, wall, roof)))
+    labels(lyr, "\"nazwa\"", text_format(7, "#8e1b1b", bold=True), QgsPalLayerSettings.AroundPoint)
+
+
+def style_szczyty(lyr):
+    dark = "62,39,35,255"
+
+    def arc(angle, dx):
+        return QgsSimpleMarkerSymbolLayer.create({"name": "half_arc", "size": "1.5", "angle": str(angle),
+                                                  "offset": f"{dx},0", "outline_color": dark, "outline_width": "0.3"})
+    categorized(lyr, "rodzaj", [
+        ("szczyt", "Szczyt", marker(name="equilateral_triangle", size=1.5, color=dark,
+                                    outline_color="255,255,255,255", outline_width=0.15)),
+        # przełęcz jako „)(”
+        ("przełęcz", "Przełęcz", symbol(QgsMarkerSymbol, arc(90, -0.55), arc(270, 0.55))),
+    ])
+    s = labels(lyr, "concat(\"nazwa\", if(\"nazwa\" IS NOT NULL AND \"wysokosc\" IS NOT NULL, '\\n', ''), "
+                    "\"wysokosc\")", text_format(6.5, "#3e2723"), QgsPalLayerSettings.AroundPoint)
+    # przy kolizji napisów wygrywają wyższe szczyty
+    s.dataDefinedProperties().setProperty(QgsPalLayerSettings.Priority, QgsProperty.fromExpression(
+        "scale_linear(coalesce(to_int(\"wysokosc\"), 0), 0, 2500, 4, 9)"))
+    lyr.setLabeling(QgsVectorLayerSimpleLabeling(s))
+
+
+def style_skaly_punkty(lyr):
+    categorized(lyr, "rodzaj", [
+        ("skała", "Skała", marker(name="pentagon", size=1.1, color="97,97,97,255", outline_color="255,255,255,255",
+                                  outline_width=0.15)),
+        ("jaskinia", "Jaskinia", marker(name="semi_circle", size=1.7, color="33,33,33,255",
+                                        outline_color="255,255,255,255", outline_width=0.15)),
+    ])
+    # w Tatrach jaskiń są setki – nazwy dopiero w dużych skalach
+    labels(lyr, "\"nazwa\"", text_format(6, "#424242", italic=True), QgsPalLayerSettings.AroundPoint, 25001)
+
+
+def style_urwiska(lyr):
+    # w OSM urwisko opada na prawo od kierunku linii – tam rysujemy kreski
+    ticks = QgsHashedLineSymbolLayer()
+    ticks.setInterval(0.7)
+    ticks.setHashLength(0.8)
+    ticks.setOffset(0.4)
+    ticks.setSubSymbol(symbol(QgsLineSymbol, line("#5d4037", 0.18)))
+    lyr.setRenderer(QgsSingleSymbolRenderer(symbol(QgsLineSymbol, line("#5d4037", 0.3), ticks)))
+
+
+def style_skaly(lyr):
+    scree = QgsPointPatternFillSymbolLayer.create({"distance_x": "1.2", "distance_y": "1.2", "distance_x_unit": "MM",
+                                                   "distance_y_unit": "MM", "displacement_x": "0.6",
+                                                   "displacement_x_unit": "MM"})
+    scree.setSubSymbol(marker(name="triangle", size=0.45, color="97,97,97,255", outline_style="no"))
+    categorized(lyr, "rodzaj", [
+        ("skały", "Skały", symbol(QgsFillSymbol, QgsSimpleFillSymbolLayer(
+            QColor(110, 110, 110, 70), Qt.SolidPattern, QColor(0, 0, 0, 0), Qt.NoPen, 0))),
+        # bez obrysów: w górach to tysiące drobnych wielokątów, obrysy dają szary szum
+        ("piarg", "Piargi i rumowiska", symbol(QgsFillSymbol, scree)),
+    ])
+    lyr.setRenderer(QgsMergedFeatureRenderer(lyr.renderer().clone()))
+
+
+def style_kolej(lyr):
+    def tory(width, dash):
+        black = line("#202020", width)
+        black.setPenCapStyle(Qt.FlatCap)
+        white = line("#ffffff", width - 0.3)
+        white.setPenCapStyle(Qt.FlatCap)
+        white.setUseCustomDashPattern(True)
+        white.setCustomDashVector(dash)
+        return symbol(QgsLineSymbol, black, white)
+
+    root = QgsRuleBasedRenderer.Rule(None)
+    tunel = "(\"tunnel\" IS NOT NULL AND \"tunnel\" <> 'no')"
+    otwarta = f"NOT {tunel} AND "
+    for filt, title, sym, max_denom in [
+        (otwarta + "\"service\" IS NULL AND \"railway\" = 'rail'", "Linie kolejowe", tory(0.8, [3, 3]), 0),
+        (otwarta + "\"service\" IS NULL AND \"railway\" <> 'rail'", "Koleje wąskotorowe i zabytkowe",
+         tory(0.6, [2, 2]), 0),
+        # bocznice i tory stacyjne w małych skalach zlewają się w plamy
+        (otwarta + "\"service\" IS NOT NULL", "Bocznice i tory stacyjne", symbol(QgsLineSymbol, line("#202020", 0.25)),
+         DETAIL_SCALE),
+        (tunel, "Tunele kolejowe", symbol(QgsLineSymbol, line("#202020", 0.35, Qt.DashLine)), 0),
+    ]:
+        rule = QgsRuleBasedRenderer.Rule(sym, filterExp=filt, label=title)
+        if max_denom:
+            rule.setMinimumScale(max_denom)
+        root.appendChild(rule)
+    lyr.setRenderer(QgsRuleBasedRenderer(root))
+
+
+def style_zabudowa(lyr):
+    def fill(rgba):
+        return symbol(QgsFillSymbol, QgsSimpleFillSymbolLayer(QColor(*rgba), Qt.SolidPattern, QColor(0, 0, 0, 0),
+                                                              Qt.NoPen, 0))
+    categorized(lyr, "rodzaj", [
+        ("mieszkaniowa", "Zabudowa mieszkaniowa i zagrodowa", fill((205, 150, 140, 90))),
+        ("przemysłowa", "Zabudowa przemysłowa i usługowa", fill((160, 150, 180, 90))),
+    ])
+    lyr.setRenderer(QgsMergedFeatureRenderer(lyr.renderer().clone()))
+
+
+# (rodzaj, wielkość pisma, pogrubienie, kursywa, priorytet przy kolizji, widoczne do skali)
+MIEJSCOWOSCI = [("miasto", 11, True, False, 10, 0), ("miasteczko", 9, True, False, 9, 0),
+                ("wieś", 7.5, False, False, 7, 0), ("przysiółek", 6, False, True, 5, DETAIL_SCALE),
+                ("osada", 5.5, False, True, 4, DETAIL_SCALE)]
+
+
+def style_miejscowosci(lyr):
+    lyr.setRenderer(QgsNullSymbolRenderer())
+
+    def case(i):
+        return "CASE " + " ".join(f"WHEN \"rodzaj\" = '{m[0]}' THEN {m[i]}" for m in MIEJSCOWOSCI) + " END"
+    hidden = " OR ".join(f"(\"rodzaj\" = '{m[0]}' AND @map_scale > {m[5]})" for m in MIEJSCOWOSCI if m[5])
+    s = labels(lyr, f"CASE WHEN {hidden} THEN NULL ELSE \"nazwa\" END", text_format(7.5, "#000000"), OVER_POINT)
+    dd = s.dataDefinedProperties()
+    dd.setProperty(QgsPalLayerSettings.Size, QgsProperty.fromExpression(f"{LABEL_SCALE} * ({case(1)})"))
+    dd.setProperty(QgsPalLayerSettings.Bold, QgsProperty.fromExpression(case(2)))
+    dd.setProperty(QgsPalLayerSettings.Italic, QgsProperty.fromExpression(case(3)))
+    dd.setProperty(QgsPalLayerSettings.Priority, QgsProperty.fromExpression(case(4)))
+    lyr.setLabeling(QgsVectorLayerSimpleLabeling(s))
+
+
+def style_pomniki(lyr, osm=False):
+    # OSM: puste w środku, żeby odróżnić od rejestru GDOŚ, gdy obie warstwy są włączone
+    def m(name, size, color):
+        fill, edge = ("255,255,255,255", color) if osm else (color, "255,255,255,255")
+        return marker(name=name, size=size, color=fill, outline_color=edge, outline_width=0.3 if osm else 0.15)
+    green, grey, blue = "27,94,32,255", "97,97,97,255", "0,119,204,255"
+    categorized(lyr, "rodzaj", [
+        ("drzewo", "Pomnik przyrody – drzewo", m("circle", 1.4, green)),
+        ("skała lub głaz", "Pomnik przyrody – skała lub głaz", m("hexagon", 1.4, grey)),
+        ("źródło lub wodospad", "Pomnik przyrody – źródło lub wodospad", m("circle", 1.2, blue)),
+        ("inny", "Pomnik przyrody – inny", m("square", 1.2, green)),
+    ])
+    labels(lyr, "\"nazwa\"", text_format(6, "#1b5e20", italic=True), QgsPalLayerSettings.AroundPoint, 25001)
+
+
+def style_sakralne(lyr):
+    black = "33,33,33,255"
+    categorized(lyr, "rodzaj", [
+        ("kościół", "Kościół", marker(name="cross_fill", size=2.0, color=black, outline_color="255,255,255,255",
+                                      outline_width=0.15)),
+        ("kaplica", "Kaplica", marker(name="cross_fill", size=1.4, color=black, outline_color="255,255,255,255",
+                                      outline_width=0.15)),
+        ("kapliczka", "Kapliczka", marker(name="square", size=0.9, color=black, outline_color="255,255,255,255",
+                                          outline_width=0.15)),
+        ("krzyż", "Krzyż przydrożny", marker(name="cross", size=1.3, color=black, outline_color=black,
+                                              outline_width=0.25)),
+    ])
+    labels(lyr, "CASE WHEN \"rodzaj\" IN ('kościół', 'kaplica') THEN \"nazwa\" END",
+           text_format(6, "#303030", italic=True), QgsPalLayerSettings.AroundPoint, 25001)
+
+
+def style_cmentarze(lyr):
+    def area(edge, cross):
+        crosses = QgsPointPatternFillSymbolLayer.create({"distance_x": "1.8", "distance_y": "1.8",
+                                                         "distance_x_unit": "MM", "distance_y_unit": "MM",
+                                                         "displacement_x": "0.9", "displacement_x_unit": "MM"})
+        crosses.setSubSymbol(marker(name=cross, size=0.8, color=edge, outline_color=edge, outline_width=0.15))
+        return symbol(QgsFillSymbol, QgsSimpleFillSymbolLayer(QColor(160, 180, 160, 60), Qt.SolidPattern,
+                                                              QColor(0, 0, 0, 0), Qt.NoPen, 0),
+                      crosses, outline(edge, 0.25))
+    categorized(lyr, "rodzaj", [
+        ("cmentarz", "Cmentarz", area("#424242", "cross")),
+        ("wojenny", "Cmentarz wojenny", area("#6d4c41", "cross2")),
+    ])
+    labels(lyr, "\"name\"", text_format(6, "#424242", italic=True), OVER_POINT, 25001)
+
+
+def style_zabytki(lyr):
+    brown = "93,64,55,255"
+    categorized(lyr, "rodzaj", [
+        ("zamek", "Zamek", marker(name="square_with_corners", size=1.9, color=brown, outline_color="255,255,255,255",
+                                  outline_width=0.15)),
+        ("ruiny lub fort", "Ruiny, fort", marker(name="square_with_corners", size=1.6, color="255,255,255,255",
+                                                 outline_color=brown, outline_width=0.3)),
+        ("grodzisko", "Grodzisko", marker(name="circle", size=1.6, color="255,255,255,255", outline_color=brown,
+                                          outline_width=0.4)),
+        ("stanowisko archeologiczne", "Stanowisko archeologiczne", marker(name="diamond", size=1.1, color=brown,
+                                                                          outline_style="no")),
+    ])
+    labels(lyr, "\"nazwa\"", text_format(6.5, "#4e342e", italic=True), QgsPalLayerSettings.AroundPoint,
+           DETAIL_SCALE)
+
+
+def style_energetyka_punkty(lyr):
+    grey = "66,66,66,255"
+    categorized(lyr, "rodzaj", [
+        ("maszt lub wieża", "Maszt, wieża", marker(name="triangle", size=1.4, color="255,255,255,255",
+                                                    outline_color=grey, outline_width=0.3)),
+        ("komin", "Komin", marker(name="circle", size=1.0, color="255,255,255,255", outline_color=grey,
+                                  outline_width=0.3)),
+        ("elektrownia wiatrowa", "Elektrownia wiatrowa", marker(name="cross2", size=1.6, color=grey,
+                                                                outline_color=grey, outline_width=0.3)),
+    ])
+
+
+def style_energetyka(lyr):
+    ticks = QgsHashedLineSymbolLayer()
+    ticks.setInterval(6)
+    ticks.setHashLength(1.0)
+    ticks.setSubSymbol(symbol(QgsLineSymbol, line("#616161", 0.2)))
+    root = QgsRuleBasedRenderer.Rule(None)
+    root.appendChild(QgsRuleBasedRenderer.Rule(symbol(QgsLineSymbol, line("#616161", 0.22), ticks),
+                                               filterExp="\"power\" = 'line'", label="Linie wysokiego napięcia"))
+    minor = QgsRuleBasedRenderer.Rule(symbol(QgsLineSymbol, line("#9e9e9e", 0.15)),
+                                      filterExp="\"power\" = 'minor_line'", label="Linie średniego napięcia")
+    # sieć lokalna jest gęsta, w małych skalach zaciemniałaby mapę
+    minor.setMinimumScale(DETAIL_SCALE)
+    root.appendChild(minor)
+    lyr.setRenderer(QgsRuleBasedRenderer(root))
+
+
+def style_mosty(lyr):
+    def bars(offset):
+        sides = [line("#202020", 0.2, offset=o) for o in (-offset, offset)]
+        for sl in sides:
+            sl.setPenCapStyle(Qt.FlatCap)
+        return symbol(QgsLineSymbol, *sides)
+    dyke = QgsHashedLineSymbolLayer()
+    dyke.setInterval(0.8)
+    dyke.setHashLength(1.0)
+    dyke.setSubSymbol(symbol(QgsLineSymbol, line("#795548", 0.15)))
+    categorized(lyr, "rodzaj", [
+        ("most", "Most", bars(0.8)),
+        ("mostek lub kładka", "Mostek, kładka", bars(0.45)),
+        ("wał", "Wał przeciwpowodziowy, grobla", symbol(QgsLineSymbol, line("#795548", 0.3), dyke)),
+        ("zapora", "Zapora", symbol(QgsLineSymbol, line("#424242", 0.9))),
+        ("jaz", "Jaz", symbol(QgsLineSymbol, line("#424242", 0.45))),
+    ])
+
+
+def style_granice(lyr):
+    def border(width, dashes, color="#6a1b9a"):
+        halo = line("#ffffff", width + 0.5, alpha=150)
+        main = line(color, width)
+        main.setPenCapStyle(Qt.FlatCap)
+        main.setUseCustomDashPattern(True)
+        main.setCustomDashVector(dashes)
+        return symbol(QgsLineSymbol, halo, main)
+    categorized(lyr, "rodzaj", [
+        ("państwo", "Granica państwa", border(1.0, [4, 1, 0.6, 1, 0.6, 1])),
+        ("województwo", "Granica województwa", border(0.6, [4, 1, 0.6, 1])),
+        ("gmina", "Granica gminy", border(0.35, [2.5, 1])),
+    ])
+
+
+def style_nazwy_terenowe(lyr, linie=False):
+    lyr.setRenderer(QgsNullSymbolRenderer())
+    if linie:
+        s = labels(lyr, "\"name\"", text_format(7, "#5d4037", italic=True))
+        s.lineSettings().setMergeLines(True)
+        s.placementFlags = QgsPalLayerSettings.OnLine | QgsPalLayerSettings.MapOrientation
+    else:
+        s = labels(lyr, "\"nazwa\"", text_format(6.5, "#5d4037", italic=True), OVER_POINT)
+    # ustępują nazwom miejscowości, szczytów i punktów
+    s.priority = 3
+    lyr.setLabeling(QgsVectorLayerSimpleLabeling(s))
+
+
 GATUNKI = [
     ("SO", "Sosna", "#e6b800"), ("ŚW", "Świerk", "#1b5e20"), ("JD", "Jodła", "#00897b"),
     ("MD", "Modrzew", "#9e9d24"), ("DB", "Dąb", "#8d5524"), ("BK", "Buk", "#ef6c00"),
@@ -459,18 +740,30 @@ def style_drzewostany(lyr):
 
 # kolejność od góry; (warstwa GPKG, tytuł w projekcie, styl, grupa)
 LAYERS = [
+    ("poi_miejscowosci", "Nazwy miejscowości (OSM)", style_miejscowosci, "Miejscowości"),
+    ("poi_szczyty", "Szczyty i przełęcze (OSM)", style_szczyty, "Teren"),
+    ("poi_nazwy_terenowe", "Nazwy terenowe (OSM)", style_nazwy_terenowe, "Teren"),
+    ("nazwy_terenowe_osm", "Nazwy dolin i grzbietów (OSM)", lambda l: style_nazwy_terenowe(l, True), "Teren"),
+    ("poi_schroniska", "Schroniska górskie (OSM)", style_schroniska, "Turystyka"),
+    ("poi_sakralne", "Kościoły, kapliczki i krzyże (OSM)", style_sakralne, "Obiekty orientacyjne"),
+    ("poi_zabytki", "Zamki, ruiny i grodziska (OSM)", style_zabytki, "Obiekty orientacyjne"),
+    ("pomniki_gdos", "Pomniki przyrody (GDOŚ)", style_pomniki, "Ochrona przyrody"),
+    ("poi_pomniki_osm", "Pomniki przyrody (OSM)", lambda l: style_pomniki(l, True), "Obiekty orientacyjne"),
+    ("poi_energetyka", "Maszty, kominy i wiatraki (OSM)", style_energetyka_punkty, "Obiekty orientacyjne"),
     ("poi_stacje", "Stacje i przystanki kolejowe (OSM)", style_stacje, "Turystyka"),
     ("poi_sklepy", "Sklepy spożywcze (OSM)", style_sklepy, "Turystyka"),
     ("poi_widokowe", "Punkty i wieże widokowe (OSM)", style_widokowe, "Turystyka"),
     ("poi_biwaki", "Biwaki, wiaty i schrony (OSM)", style_biwaki, "Turystyka"),
     ("baza_noclegowa_lp", "Baza noclegowa (LP)", style_baza, "Turystyka"),
     ("poi_zrodla", "Źródła i woda pitna (OSM)", style_zrodla, "Turystyka"),
+    ("poi_skaly", "Skały i jaskinie (OSM)", style_skaly_punkty, "Teren"),
     ("szlaki_osm", "Szlaki turystyczne (OSM)", style_szlaki_osm, "Turystyka"),
     ("szlaki_lp", "Szlaki Lasów Państwowych", style_szlaki_lp, "Turystyka"),
     ("sciezki_dydaktyczne", "Ścieżki dydaktyczne (LP)", style_sciezki_dydaktyczne, "Turystyka"),
     ("zanocuj_w_lesie", "Zanocuj w lesie (LP)", style_zanocuj, "Turystyka"),
     ("cieki_osm", "Cieki (OSM)", style_cieki, "Wody"),
     ("wody_osm", "Wody powierzchniowe (OSM)", style_wody, "Wody"),
+    ("granice_osm", "Granice administracyjne (OSM)", style_granice, "Granice"),
     ("ochrona_rezerwaty", "Rezerwaty przyrody (GDOŚ)", lambda l: style_ochrona(l, "rezerwaty"), "Ochrona przyrody"),
     ("ochrona_parki_narodowe", "Parki narodowe (GDOŚ)", lambda l: style_ochrona(l, "parki_narodowe"), "Ochrona przyrody"),
     ("ochrona_parki_krajobrazowe", "Parki krajobrazowe (GDOŚ)", lambda l: style_ochrona(l, "parki_krajobrazowe"),
@@ -478,11 +771,18 @@ LAYERS = [
     ("ochrona_natura2000", "Natura 2000 (GDOŚ)", lambda l: style_ochrona(l, "natura2000"), "Ochrona przyrody"),
     ("ochrona_ochk", "Obszary chronionego krajobrazu (GDOŚ)", lambda l: style_ochrona(l, "ochk"), "Ochrona przyrody"),
     ("ulice_osm", "Nazwy ulic (OSM)", style_ulice, "Drogi i ścieżki"),
+    ("mosty_osm", "Mosty, wały i zapory (OSM)", style_mosty, "Drogi i ścieżki"),
+    ("energetyka_osm", "Linie energetyczne (OSM)", style_energetyka, "Obiekty orientacyjne"),
+    ("kolej_osm", "Linie kolejowe (OSM)", style_kolej, "Drogi i ścieżki"),
     ("drogi_osm", "Drogi publiczne (OSM)", style_drogi_publiczne, "Drogi i ścieżki"),
     ("drogi_lesne_osm", "Drogi leśne i ścieżki (OSM)", style_drogi, "Drogi i ścieżki"),
+    ("urwiska_osm", "Urwiska (OSM)", style_urwiska, "Teren"),
     ("budynki_osm", "Budynki (OSM)", style_budynki, "Teren"),
+    ("cmentarze_osm", "Cmentarze (OSM)", style_cmentarze, "Obiekty orientacyjne"),
+    ("zabudowa_osm", "Tereny zabudowane (OSM)", style_zabudowa, "Miejscowości"),
+    ("skaly_osm", "Skały i piargi (OSM)", style_skaly, "Teren"),
     ("poziomice", "Poziomice (EU-DEM / Copernicus DEM)", style_poziomice, "Teren"),
-    ("pokrycie_osm", "Lasy, pola, bagna i piaski (OSM)", style_pokrycie, "Teren"),
+    ("pokrycie_osm", "Pokrycie terenu (OSM)", style_pokrycie, "Teren"),
     ("drzewostany", "Gatunek panujący w lasach państwowych (BDL)", style_drzewostany, "Lasy"),
 ]
 
@@ -530,8 +830,9 @@ def gpkg_layers(gpkg):
     return {ds.GetLayer(i).GetName() for i in range(ds.GetLayerCount())} if ds else set()
 
 
-def zbuduj_projekt(qgz, gpkg, names, podklady, cieniowanie, view_box, title, czarno_biale=False):
+def zbuduj_projekt(qgz, gpkg, names, podklady, cieniowanie, view_box, title, czarno_biale=False, filtry=None):
     """names: warstwy GeoPackage magazynu wybrane do projektu; magazyn zawiera też warstwy innych obszarów.
+    filtry: warstwa GeoPackage -> filtr obiektów wybranych części warstwy (warstwy.filtry).
     podklady: lista (Podklad, plik VRT z magazynu albo None dla podkładów online); widoczny jest pierwszy."""
     proj = QgsProject.instance()
     proj.clear()
@@ -556,9 +857,12 @@ def zbuduj_projekt(qgz, gpkg, names, podklady, cieniowanie, view_box, title, cza
         return lyr
 
     for name, title_l, style, group in LAYERS:
-        if name not in present:
+        if name not in present or (filtry or {}).get(name) == "FALSE":
             continue
-        lyr = QgsVectorLayer(f"{gpkg}|layername={name}", title_l, "ogr")
+        # filtr w adresie źródła, nie przez setSubsetString(): przy wielu warstwach z jednego GeoPackage
+        # dostawca OGR traci po nim połączenie i warstwa rysuje się pusta (QGIS 3.28)
+        subset = f"|subset={filtry[name]}" if (filtry or {}).get(name) else ""
+        lyr = QgsVectorLayer(f"{gpkg}|layername={name}{subset}", title_l, "ogr")
         if lyr.isValid():
             style(lyr)
             if name == "pokrycie_osm" and czarno_biale:

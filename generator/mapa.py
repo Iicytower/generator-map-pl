@@ -17,7 +17,7 @@ import geo
 import magazyn
 import podklady as pk
 import zadanie as zd
-from warstwy import OPCJE
+from warstwy import OPCJE, czesci, normalizuj
 
 
 # --- pytania -------------------------------------------------------------------------------------
@@ -71,6 +71,20 @@ def parse_rog(text):
     if text.strip().lower() not in zd.POLOZENIA_LEGENDY:
         raise ValueError(f"wpisz jedno z: {', '.join(zd.POLOZENIA_LEGENDY)}")
     return text.strip().lower()
+
+
+def parse_formaty_obrazu(text):
+    keys = [k.strip().lower() for k in text.replace(";", ",").replace(" ", ",").split(",") if k.strip()]
+    zle = [k for k in keys if k not in zd.FORMATY_OBRAZU]
+    if zle or not keys:
+        raise ValueError(f"wpisz {', '.join(zd.FORMATY_OBRAZU)} albo oba, oddzielone przecinkiem")
+    return [k for k in zd.FORMATY_OBRAZU if k in keys]
+
+
+def parse_dpi_obrazu(text):
+    if text.strip() not in map(str, zd.DPI_OBRAZU):
+        raise ValueError(f"wpisz {', '.join(map(str, zd.DPI_OBRAZU))}")
+    return int(text)
 
 
 def parse_dpi(text):
@@ -140,6 +154,30 @@ def ask_products(box):
     return papers, sets
 
 
+def ask_images(z, box):
+    header("Obrazy z całym obszarem w podanej skali (PNG / GeoTIFF, bez strat jakości)")
+    print("Obraz ma georeferencję w PL-1992 i legendę jak arkusze (w rogu albo w osobnym pliku PNG).")
+    z.obrazy = []
+    while ask_yn("Dodać obraz?" if not z.obrazy else "Dodać kolejny obraz?", False):
+        scale = ask_parsed("  Skala (np. 1:25 000, 25000 albo 25k): ", geo.parse_scale)
+        if scale not in z.obrazy:
+            z.obrazy.append(scale)
+    if not z.obrazy:
+        return
+    z.obraz_formaty = ask_parsed(f"  Formaty: {', '.join(f'{k} – {v}' for k, v in zd.FORMATY_OBRAZU.items())}, "
+                                 "oddzielone przecinkiem [png]: ", parse_formaty_obrazu, ["png"])
+    z.obraz_dpi = ask_parsed(f"  Rozdzielczość obrazów, {', '.join(map(str, zd.DPI_OBRAZU))} [300]: ",
+                             parse_dpi_obrazu, 300)
+    images = [geo.plan_image(s, z.obraz_dpi, box, False) for s in z.obrazy]
+    for o in images:
+        print(f"  {geo.fmt_scale(o.scale)}, {zd.opis_obrazu(o, z.obraz_formaty)}")
+        if zd.duzy_obraz(o):
+            print(f"  ! Duży obraz: {zd.ostrzezenie_obrazu(o)}.")
+    if any(zd.duzy_obraz(o) for o in images):
+        z.obraz_podzial = ask_yn(f"  Podzielić duże obrazy na części do {zd.tys(geo.OBRAZ_CZESC_PX)} × "
+                                 f"{zd.tys(geo.OBRAZ_CZESC_PX)} px (każda z własną georeferencją)?", True)
+
+
 def ask_podklady(plan, selected):
     header("Podkłady wydruków (każdy to osobny komplet PDF)")
     while True:
@@ -166,14 +204,17 @@ def ask_layers(selected):
             if o.group != group:
                 group = o.group
                 print(f"  {group}:")
-            print(f"    {i:2d}. [{'x' if o.key in selected else ' '}] {o.opis}")
+            indent = "      " if o.parent else ""
+            print(f"    {indent}{i:2d}. [{'x' if o.key in selected else ' '}] {o.opis}")
         a = ask("Numery do włączenia/wyłączenia (np. 4 5 17) albo Enter, aby zatwierdzić: ")
         if not a:
             return selected
         for tok in a.replace(",", " ").split():
             if tok.isdigit() and 1 <= int(tok) <= len(OPCJE):
                 key = OPCJE[int(tok) - 1].key
-                selected ^= {key}
+                # numer warstwy z częściami przełącza wszystkie części naraz
+                selected ^= {key} | (set(czesci(key)) if key not in selected else selected & set(czesci(key)))
+                selected = normalizuj(selected)
             else:
                 print(f"  ! Pomijam „{tok}”")
 
@@ -192,9 +233,10 @@ def interaktywnie(tak):
     box = geo.ll_box_to_2180(z.p1, z.p2)
 
     z.arkusze, z.zestawy = ask_products(box)
-    if not z.arkusze and not z.zestawy:
+    ask_images(z, box)
+    if not z.arkusze and not z.zestawy and not z.obrazy:
         sys.exit("Nie wybrano żadnych wydruków – koniec.")
-    z.warstwy = ask_layers(set(meta["layers"]) if meta else set(zd.DOMYSLNE_WARSTWY))
+    z.warstwy = ask_layers(normalizuj(meta["layers"] if meta else zd.DOMYSLNE_WARSTWY))
     plan = zd.przygotuj(z)
 
     header("Podsumowanie")
@@ -217,7 +259,8 @@ def interaktywnie(tak):
         z.legenda = ask_parsed("  Położenie legendy [lg]: ", parse_rog, "lg")
     z.czarno_biale = ask_yn("  Wydruki czarno-białe (cała mapa w skali szarości)?", False)
     est = plan.czas_eksportu(z.podklady)
-    print(f"  Wydruki: {plan.liczba_pdf(z.podklady, z.legenda)} plików PDF")
+    print(f"  Wydruki: {plan.liczba_pdf(z.podklady)} plików PDF"
+          + (f", obrazy: {plan.liczba_obrazow(z.podklady)}" if z.obrazy else ""))
     print(f"  Rozdzielczość: 300 dpi – eksport ok. {est[300]} min; 600 dpi – ostrzejszy podkład, "
           f"pliki ok. {zd.SIZE_600}× większe, eksport ok. {est[600]} min.\n"
           "  Przy 600 dpi wariant wg skali dostaje dokładniejszą mapę GUGiK (inny wygląd niż przy 300 dpi).")
@@ -254,6 +297,15 @@ def argumenty():
     p.add_argument("--zestaw", action="append", nargs="+", metavar=("SKALA", "FORMAT"),
                    help="zestaw kartek do sklejenia, np. --zestaw 1:25000 A3 (format A4 albo A3, domyślnie A3); "
                         "można podać kilka razy")
+    p.add_argument("--obraz", action="append", metavar="SKALA",
+                   help="obraz PNG/GeoTIFF z całym obszarem w podanej skali, np. --obraz 1:25000; można podać kilka "
+                        "razy")
+    p.add_argument("--format-obrazu", metavar="FORMATY",
+                   help="formaty obrazów oddzielone przecinkami: " +
+                        ", ".join(f"{k} – {v}" for k, v in zd.FORMATY_OBRAZU.items()) + " (domyślnie png)")
+    p.add_argument("--dpi-obrazu", type=int, choices=zd.DPI_OBRAZU, help="rozdzielczość obrazów (domyślnie 300)")
+    p.add_argument("--dziel-obrazy", action="store_true",
+                   help=f"duże obrazy w częściach do {geo.OBRAZ_CZESC_PX} × {geo.OBRAZ_CZESC_PX} px")
     p.add_argument("--warstwy", metavar="KLUCZE", help="warstwy oddzielone przecinkami (lista: --lista-warstw); "
                                                        "domyślnie jak przy ostatnim uruchomieniu albo domyślne")
     p.add_argument("--podklad", metavar="KLUCZE",
@@ -286,7 +338,7 @@ def bez_pytan(args):
             d = json.load(f)
     for key, val in (("folder", args.wyniki), ("nazwa", args.nazwa), ("rog1", args.rog1), ("rog2", args.rog2),
                      ("arkusze", args.arkusz), ("dpi", args.dpi), ("podklady", args.podklad),
-                     ("legenda", args.legenda)):
+                     ("legenda", args.legenda), ("obrazy", args.obraz), ("obraz_dpi", args.dpi_obrazu)):
         if val is not None:
             d[key] = val
     if args.zestaw:
@@ -295,6 +347,13 @@ def bez_pytan(args):
         d["zestawy"] = [{"skala": z[0], "format": z[1] if len(z) > 1 else "A3"} for z in args.zestaw]
     if args.warstwy is not None:
         d["warstwy"] = [k.strip() for k in args.warstwy.split(",") if k.strip()]
+    if args.format_obrazu is not None:
+        try:
+            d["obraz_formaty"] = parse_formaty_obrazu(args.format_obrazu)
+        except ValueError as e:
+            sys.exit(f"--format-obrazu: {e}")
+    if args.dziel_obrazy:
+        d["obraz_podzial"] = True
     if args.pobierz_od_nowa:
         d["uzyj_pobranych"] = False
     if args.czarno_biale:
@@ -340,7 +399,7 @@ def main():
     args = argumenty()
     if args.lista_warstw:
         for o in OPCJE:
-            print(f"  {o.key:22s} {'[x]' if o.default else '[ ]'} {o.opis}")
+            print(f"  {o.key:22s} {'[x]' if o.default else '[ ]'} {'  – ' if o.parent else ''}{o.opis}")
         return
     if args.magazyn:
         try:
