@@ -67,8 +67,8 @@ def parse_name(text):
 
 
 def parse_rog(text):
-    if text.strip().lower() not in zd.ROGI_LEGENDY:
-        raise ValueError(f"wpisz jedno z: {', '.join(zd.ROGI_LEGENDY)}")
+    if text.strip().lower() not in zd.POLOZENIA_LEGENDY:
+        raise ValueError(f"wpisz jedno z: {', '.join(zd.POLOZENIA_LEGENDY)}")
     return text.strip().lower()
 
 
@@ -120,7 +120,7 @@ def ask_area(meta):
 def ask_products(box):
     header("Pojedyncze arkusze z całym obszarem")
     while True:
-        a = ask("Formaty oddzielone przecinkami (A3, A2, A1, A0) albo Enter, aby pominąć: ").upper()
+        a = ask("Formaty oddzielone przecinkami (A4, A3, A2, A1, A0) albo Enter, aby pominąć: ").upper()
         papers = [p.strip() for p in a.replace(";", ",").replace(" ", ",").split(",") if p.strip()]
         bad = [p for p in papers if p not in zd.FORMATY_ARKUSZY]
         if bad:
@@ -167,7 +167,7 @@ def ask_layers(selected):
 
 # --- tryb z pytaniami ----------------------------------------------------------------------------
 
-def interaktywnie():
+def interaktywnie(tak):
     print("Generator map turystycznych (dane: GUGiK, GDOŚ, Lasy Państwowe, OpenStreetMap)")
     folder = ask_folder()
     header("Obszar")
@@ -203,18 +203,27 @@ def interaktywnie():
     default = "oba" if plan.have_10k else "skala"
     z.podklad = ask_parsed(f"  Podkład wydruków [{default}]: ", parse_podklad, default)
 
-    if ask_yn("  Dodać legendę? (na arkuszu, razem ze skalą; przy zestawach osobna kartka)", False):
-        print("  " + ", ".join(f"{k} – {v}" for k, v in zd.ROGI_LEGENDY.items()))
-        z.legenda = ask_parsed("  Położenie legendy na arkuszu [lg]: ", parse_rog, "lg")
+    if ask_yn("  Dodać legendę? (w rogu arkusza razem ze skalą albo na osobnej kartce A4 w tym samym PDF)", False):
+        print("  " + ", ".join(f"{k} – {v}" for k, v in zd.POLOZENIA_LEGENDY.items()))
+        z.legenda = ask_parsed("  Położenie legendy [lg]: ", parse_rog, "lg")
     est = plan.czas_eksportu(z.podklad)
     print(f"  Wydruki: {plan.liczba_pdf(z.podklad, z.legenda)} plików PDF")
     print(f"  Rozdzielczość: 300 dpi – eksport ok. {est[300]} min; 600 dpi – ostrzejszy podkład, "
           f"pliki ok. {zd.SIZE_600}× większe, eksport ok. {est[600]} min.\n"
           "  Przy 600 dpi wariant wg skali dostaje dokładniejszą mapę GUGiK (inny wygląd niż przy 300 dpi).")
     z.dpi = ask_parsed("  Rozdzielczość wydruków, 300 albo 600 [300]: ", parse_dpi, 300)
+    potwierdz(z, plan, tak)
     if not ask_yn("Rozpocząć?", True):
         sys.exit("Przerwano.")
     zd.wykonaj(z, plan)
+
+
+def potwierdz(z, plan, tak):
+    for text, default in zd.pytania(z, plan):
+        if tak:
+            print(f"  {text} – tak (--tak)")
+        elif not ask_yn(f"  {text}", default):
+            sys.exit("Przerwano.")
 
 
 # --- tryb bez pytań ------------------------------------------------------------------------------
@@ -241,10 +250,11 @@ def argumenty():
                    help="podkład wydruków: " + ", ".join(f"{k} – {v}" for k, v in zd.PODKLADY.items()) +
                         " (domyślnie skala)")
     p.add_argument("--dpi", type=int, choices=(300, 600), help="rozdzielczość wydruków (domyślnie 300)")
-    p.add_argument("--legenda", nargs="?", const="lg", choices=tuple(zd.ROGI_LEGENDY),
-                   help="legenda ze skalą na arkuszu, w podanym rogu: " +
-                        ", ".join(f"{k} – {v}" for k, v in zd.ROGI_LEGENDY.items()) +
-                        " (domyślnie lg); przy zestawach osobna kartka z legendą")
+    p.add_argument("--legenda", nargs="?", const="lg", choices=tuple(zd.POLOZENIA_LEGENDY),
+                   help="legenda ze skalą: " +
+                        ", ".join(f"{k} – {v}" for k, v in zd.POLOZENIA_LEGENDY.items()) +
+                        " (domyślnie lg); przy rogu zestawy dostają osobny PDF z legendą, przy kartce każdy zestaw "
+                        "to jeden PDF z kartkami mapy i legendą")
     p.add_argument("--pobierz-od-nowa", action="store_true",
                    help="pobierz dane zasięgu od nowa zamiast brać je z magazynu")
     p.add_argument("--magazyn", metavar="FOLDER", help="folder magazynu pobranych danych (zapamiętywany; "
@@ -252,6 +262,8 @@ def argumenty():
     p.add_argument("--wyczysc-dane", nargs="?", const="", metavar="NAZWA",
                    help="usuń z magazynu dane obszaru o podanej nazwie (z folderu --wyniki albo ostatnio "
                         "używanego); bez nazwy – cały magazyn")
+    p.add_argument("--tak", action="store_true",
+                   help="odpowiedz „tak” na pytania o nadpisanie istniejącego projektu QGIS i o miejsce na dysku")
     p.add_argument("--lista-warstw", action="store_true", help="wypisz dostępne warstwy i zakończ")
     return p.parse_args()
 
@@ -284,6 +296,7 @@ def bez_pytan(args):
     header("Podsumowanie")
     for line in zd.opis(z, plan):
         print(f"  {line}")
+    potwierdz(z, plan, args.tak)
     zd.wykonaj(z, plan)
 
 
@@ -291,13 +304,20 @@ def wyczysc_dane(args):
     mag = magazyn.Magazyn(zd.folder_magazynu())
     before = mag.rozmiar_mb()
     if not args.wyczysc_dane:
-        magazyn.wyczysc(mag)
+        if not ask_yn(f"Usunąć wszystkie pobrane dane ({before:.0f} MB) z magazynu {mag.folder}?", False):
+            sys.exit("Przerwano.")
+        try:
+            magazyn.wyczysc(mag)
+        except OSError as e:
+            sys.exit(f"Nie udało się wyczyścić magazynu: {e}")
         print(f"Usunięto cały magazyn {mag.folder} ({before:.0f} MB).")
         return
     folder = zd.sprawdz_folder(args.wyniki or zd.ostatni_folder())
     meta = zd.wczytaj_meta(os.path.join(folder, geo.slugify(args.wyczysc_dane)))
     if not meta:
         sys.exit(f"Nie ma obszaru „{args.wyczysc_dane}” w {folder}.")
+    if not ask_yn(f"Usunąć z magazynu {mag.folder} dane pod obszarem {meta['name']}?", False):
+        sys.exit("Przerwano.")
     magazyn.wyczysc(mag, zd.zasieg_obszaru(meta))
     print(f"Usunięto z magazynu dane obszaru {meta['name']}: {before - mag.rozmiar_mb():.0f} MB "
           f"(zostało {mag.rozmiar_mb():.0f} MB).")
@@ -317,10 +337,10 @@ def main():
     if args.wyczysc_dane is not None:
         wyczysc_dane(args)
         return
-    if any(v not in (None, False) for k, v in vars(args).items() if k not in ("lista_warstw", "magazyn")):
+    if any(v not in (None, False) for k, v in vars(args).items() if k not in ("lista_warstw", "magazyn", "tak")):
         bez_pytan(args)
     else:
-        interaktywnie()
+        interaktywnie(args.tak)
 
 
 if __name__ == "__main__":

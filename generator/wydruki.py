@@ -9,13 +9,14 @@ from qgis.core import (
     QgsLayoutExporter, QgsLayoutMeasurement, QgsBasicNumericFormat, QgsScaleBarSettings, QgsUnitTypes,
     QgsRectangle, QgsTextFormat, QgsFillSymbol, QgsLineSymbol, QgsLayoutItemLegend, QgsLegendStyle,
     QgsLegendRenderer, QgsMapSettings, QgsMapHitTest, QgsMapLayerType, QgsMapLayerLegendUtils,
-    QgsLayerTreeModelLegendNode, QgsCoordinateReferenceSystem,
+    QgsLayerTreeModelLegendNode, QgsCoordinateReferenceSystem, QgsAbstractLayoutIterator,
 )
 from qgis.PyQt.QtCore import QSize
 from qgis.PyQt.QtCore import Qt, QPointF
 from qgis.PyQt.QtGui import QColor, QFont, QPolygonF
 
-from geo import TILE_OVERLAP, fmt_scale, scalebar_segment
+from geo import (LEGENDA_KARTKA, LEGENDA_KARTKA_MARGIN, LEGENDA_KARTKA_PAPER, PAPER, TILE_OVERLAP, fmt_scale,
+                 scalebar_segment)
 from projekt import BASEMAPS, TOPO_NAME, TOPO10K_NAME
 
 # duże formaty w niższej rozdzielczości, inaczej rastrowanie mapy zajmuje kilka GB pamięci
@@ -184,8 +185,9 @@ LEGEND_STYLES = [(QgsLegendStyle.Title, 9, True), (QgsLegendStyle.Subgroup, 6.5,
                  (QgsLegendStyle.SymbolLabel, 6.5, False)]
 
 
-def legend_item(layout, proj, layers, extent, scale):
-    """Legenda warstw wektorowych ograniczona do symboli, które faktycznie występują w zasięgu i skali arkusza."""
+def legend_item(layout, proj, layers, extent, scale, k=1.0):
+    """Legenda warstw wektorowych ograniczona do symboli, które faktycznie występują w zasięgu i skali arkusza.
+    k: mnożnik wielkości pisma i symboli."""
     ms = QgsMapSettings()
     ms.setDestinationCrs(proj.crs())
     ms.setLayers(layers)
@@ -216,13 +218,13 @@ def legend_item(layout, proj, layers, extent, scale):
     for style, size, bold in LEGEND_STYLES:
         st = leg.rstyle(style)
         if hasattr(st, "setTextFormat"):
-            st.setTextFormat(text_format(size, bold))
+            st.setTextFormat(text_format(size * k, bold))
         else:
-            st.setFont(font(size, bold))
-    leg.rstyle(QgsLegendStyle.Title).setMargin(QgsLegendStyle.Bottom, 2)
-    leg.rstyle(QgsLegendStyle.Subgroup).setMargin(QgsLegendStyle.Top, 2)
-    leg.setSymbolWidth(6)
-    leg.setSymbolHeight(3.5)
+            st.setFont(font(size * k, bold))
+    leg.rstyle(QgsLegendStyle.Title).setMargin(QgsLegendStyle.Bottom, 2 * k)
+    leg.rstyle(QgsLegendStyle.Subgroup).setMargin(QgsLegendStyle.Top, 2 * k)
+    leg.setSymbolWidth(6 * k)
+    leg.setSymbolHeight(3.5 * k)
     leg.setBoxSpace(0)
     leg.setBackgroundEnabled(False)
     leg.setFrameEnabled(False)
@@ -242,10 +244,14 @@ def legend_fit(leg, columns):
 def add_legend(layout, proj, mp, layers, sheet, map_w, map_h, corner, bottom_gap):
     """Legenda ze skalą pod spodem na wspólnym półprzezroczystym tle, w wybranym rogu mapy."""
     box = add_box(layout, 0, 0, 1, 1, alpha=180)  # tło dodane przed legendą i skalą leży pod nimi
-    leg = legend_item(layout, proj, layers, sheet.extent, sheet.scale)
+    # na A4 legenda w pełnej wielkości zasłaniała dużą część mapy
+    k = 0.75 if sheet.paper == "A4" else 1.0
+    leg = legend_item(layout, proj, layers, sheet.extent, sheet.scale, k)
     lw, lh = legend_fit(leg, 1)
-    if lh > 0.6 * map_h:
+    # próg też razy k: inaczej mniejsza legenda przechodzi na jedną wysoką kolumnę i zasłania tyle samo
+    if lh > 0.6 * k * map_h:
         lw, lh = legend_fit(leg, 2)
+    map_w *= k  # krótsza podziałka liniowa
     _, sw, sh = scale_size(sheet.scale, map_w)
     pad = 2.5
     box_w, box_h = max(lw + 2 * pad, sw), lh + sh + 2 * pad
@@ -287,7 +293,7 @@ def build_layout(proj, sheet, name, area_name, basemap, attribution, grid, grid_
 
     small = sheet.paper == "A4" or (sheet.paper == "A3" and sheet.orientation == "portrait")
     if sheet.kind == "single":
-        if legenda:
+        if legenda and legenda != LEGENDA_KARTKA:
             corner = (m if legenda[0] == "l" else W - m, m if legenda[1] == "g" else H - m,
                       "left" if legenda[0] == "l" else "right", "top" if legenda[1] == "g" else "bottom")
             # w dolnych rogach nad paskiem z opisem źródeł
@@ -330,24 +336,33 @@ def liczba(n, jeden, kilka, wiele):
     return f"{n} {kilka if n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14) else wiele}"
 
 
+def set_title(area_name, ts):
+    n = ts.rows * ts.cols
+    return (f"{area_name} · {fmt_scale(ts.scale)} · zestaw {ts.sheets[0].set_nr}: "
+            f"{liczba(n, 'kartka', 'kartki', 'kartek')} ({liczba(ts.cols, 'kolumna', 'kolumny', 'kolumn')} × "
+            f"{liczba(ts.rows, 'rząd', 'rzędy', 'rzędów')})")
+
+
 def build_legend_sheet(proj, ts, name, area_name, attribution):
-    """Osobna kartka z legendą zestawu: symbole występujące na wszystkich kartkach, skala i źródła danych."""
-    first = ts.sheets[0]
-    W, H = first.size
-    m = first.margin
+    """Osobna kartka z legendą zestawu w formacie jego kartek: symbole z wszystkich kartek, skala i źródła danych."""
+    return build_legend_page(proj, name, set_title(area_name, ts), ts.coverage, ts.scale, attribution,
+                             ts.paper, ts.orientation, ts.sheets[0].margin)
+
+
+def build_legend_page(proj, name, title, extent, scale, attribution, paper=LEGENDA_KARTKA_PAPER,
+                      orientation="portrait", m=LEGENDA_KARTKA_MARGIN):
+    """Kartka z legendą symboli występujących w zasięgu extent, skalą i źródłami danych."""
+    W, H = PAPER[paper] if orientation == "landscape" else PAPER[paper][::-1]
     layout = QgsPrintLayout(proj)
     layout.initializeDefaults()
     layout.setName(name)
     layout.pageCollection().page(0).setPageSize(
-        ts.paper, QgsLayoutItemPage.Landscape if ts.orientation == "landscape" else QgsLayoutItemPage.Portrait)
-    n = ts.rows * ts.cols
-    add_label(layout, f"{area_name} · {fmt_scale(ts.scale)} · zestaw {first.set_nr}: "
-                      f"{liczba(n, 'kartka', 'kartki', 'kartek')} ({liczba(ts.cols, 'kolumna', 'kolumny', 'kolumn')} × "
-                      f"{liczba(ts.rows, 'rząd', 'rzędy', 'rzędów')})", m, m, W - 2 * m, 8, text_format(12, bold=True))
+        paper, QgsLayoutItemPage.Landscape if orientation == "landscape" else QgsLayoutItemPage.Portrait)
+    add_label(layout, title, m, m, W - 2 * m, 8, text_format(12, bold=True))
     mw = W - 2 * m
-    _, sw, sh = scale_size(ts.scale, mw)
+    _, sw, sh = scale_size(scale, mw)
     avail_h = H - 2 * m - 12 - sh - 10
-    leg = legend_item(layout, proj, map_layers(proj, TOPO_NAME), ts.coverage, ts.scale)
+    leg = legend_item(layout, proj, map_layers(proj, TOPO_NAME), extent, scale)
     for cols in range(1, 7):
         lw, lh = legend_fit(leg, cols)
         if lh <= avail_h and lw <= mw:
@@ -359,23 +374,57 @@ def build_legend_sheet(proj, ts, name, area_name, attribution):
     mp.attemptMove(QgsLayoutPoint(W + 10, 0))
     mp.attemptResize(QgsLayoutSize(100, 100))
     mp.setCrs(proj.crs())
-    mp.setExtent(QgsRectangle(*first.extent))
-    mp.setScale(ts.scale)
+    mp.setExtent(QgsRectangle(*extent))
+    mp.setScale(scale)
     layout.addLayoutItem(mp)
-    add_scale_items(layout, mp, ts.scale, mw, m, H - m - sh - 6)
+    add_scale_items(layout, mp, scale, mw, m, H - m - sh - 6)
     add_label(layout, attribution, m, H - m - 5, mw, 4, text_format(6, color="#505050"))
     return layout
 
 
-def export(layout, pdf, dpi):
+class Kolejka(QgsAbstractLayoutIterator):
+    """Kilka układów (kartki zestawu, kartka z legendą) do jednego wielostronicowego PDF."""
+
+    def __init__(self, layouts):
+        super().__init__()
+        self.layouts = layouts
+        self.i = -1
+
+    def count(self):
+        return len(self.layouts)
+
+    def beginRender(self):
+        self.i = -1
+        return True
+
+    def endRender(self):
+        return True
+
+    def next(self):
+        self.i += 1
+        return self.i < len(self.layouts)
+
+    def filePath(self, base, extension):
+        return base
+
+    def layout(self):
+        return self.layouts[self.i]
+
+
+def export(layouts, pdf, dpi):
     os.makedirs(os.path.dirname(pdf), exist_ok=True)
-    exporter = QgsLayoutExporter(layout)
     s = QgsLayoutExporter.PdfExportSettings()
     s.dpi = dpi
     s.rasterizeWholeImage = False
-    res = exporter.exportToPdf(pdf, s)
+    if len(layouts) == 1:
+        exporter = QgsLayoutExporter(layouts[0])
+        res = exporter.exportToPdf(pdf, s)
+        # errorMessage() jest dopiero w nowszych QGIS 3.x
+        error = exporter.errorMessage() if hasattr(exporter, "errorMessage") else ""
+    else:
+        res, error = QgsLayoutExporter.exportToPdf(Kolejka(layouts), pdf, s)
     if res != QgsLayoutExporter.Success:
-        print(f"    ! eksport {pdf} nieudany: {res} {exporter.errorMessage()}", file=sys.stderr)
+        print(f"    ! eksport {pdf} nieudany: {res} {error}", file=sys.stderr)
         return False
     return True
 
@@ -387,33 +436,64 @@ VARIANTS = [
 ]
 
 
-def generuj(proj, plan, legend_sets, out_dir, slug, area_name, attribution, grid, grid_geo, basemaps, dpi, legenda):
-    """plan: lista (nazwa pliku bez rozszerzenia, Sheet); legend_sets: zestawy, które dostają kartkę z legendą;
-    basemaps: podkłady, dla których powstają warianty wydruków.
+def set_fname(slug, ts):
+    return f"{slug}_zestaw{ts.sheets[0].set_nr}_{ts.rows * ts.cols}x{ts.paper}_1-{ts.scale}"
+
+
+def generuj(proj, plan, sets, out_dir, slug, area_name, attribution, grid, grid_geo, basemaps, dpi, legenda):
+    """plan: lista (nazwa pliku bez rozszerzenia, Sheet); sets: zestawy kartek; basemaps: podkłady, dla których
+    powstają warianty wydruków; legenda: None, róg arkusza albo LEGENDA_KARTKA.
+    Przy legendzie na osobnej kartce każdy arkusz i każdy zestaw to jeden PDF z kartką legendy na końcu.
     Zwraca listę zapisanych PDF."""
     lm = proj.layoutManager()
     for old in list(lm.printLayouts()):
         lm.removeLayout(old)
+    kartka = legenda == LEGENDA_KARTKA
     jobs = []
     for folder, sfx, basemap in VARIANTS:
         if basemap not in basemaps:
             continue
+
+        def add(layout):
+            lm.addLayout(layout)
+            return layout
+
+        def title(fname):
+            return fname.replace("_", " ") + (" – podkład 1:10 000" if sfx else "")
+
+        def path(fname):
+            return os.path.join(out_dir, "wydruki", folder, f"{fname}{sfx}.pdf")
+
+        def page(fname, sheet):
+            return add(build_layout(proj, sheet, title(fname), area_name, basemap, attribution, grid, grid_geo,
+                                    legenda))
+
         for fname, sheet in plan:
-            name = fname.replace("_", " ") + (" – podkład 1:10 000" if sfx else "")
-            layout = build_layout(proj, sheet, name, area_name, basemap, attribution, grid, grid_geo, legenda)
-            lm.addLayout(layout)
-            jobs.append((layout, os.path.join(out_dir, "wydruki", folder, f"{fname}{sfx}.pdf"),
-                         sheet_dpi(sheet, basemap, dpi)))
-        for ts in legend_sets:
-            fname = (f"{slug}_zestaw{ts.sheets[0].set_nr}_{ts.rows * ts.cols}x{ts.paper}_1-{ts.scale}_legenda")
-            layout = build_legend_sheet(proj, ts, fname.replace("_", " ") + (" – podkład 1:10 000" if sfx else ""),
-                                        area_name, attribution)
-            lm.addLayout(layout)
-            jobs.append((layout, os.path.join(out_dir, "wydruki", folder, f"{fname}{sfx}.pdf"), dpi))
+            if sheet.kind == "tile" and kartka:
+                continue  # cały zestaw trafia niżej do jednego PDF
+            layouts = [page(fname, sheet)]
+            if kartka:
+                layouts.append(add(build_legend_page(
+                    proj, title(fname) + " – legenda",
+                    f"{area_name} · {fmt_scale(sheet.scale)} · arkusz {sheet.paper} – legenda",
+                    sheet.extent, sheet.scale, attribution)))
+            jobs.append((layouts, path(fname), sheet_dpi(sheet, basemap, dpi)))
+        for ts in sets:
+            fname = set_fname(slug, ts)
+            if kartka:
+                layouts = [page(f, s) for f, s in plan if s.kind == "tile" and s.set_nr == ts.sheets[0].set_nr]
+                layouts.append(add(build_legend_page(proj, title(fname) + " – legenda", set_title(area_name, ts),
+                                                     ts.coverage, ts.scale, attribution)))
+                jobs.append((layouts, path(fname), sheet_dpi(ts.sheets[0], basemap, dpi)))
+            elif legenda:
+                fname += "_legenda"
+                jobs.append(([add(build_legend_sheet(proj, ts, title(fname), area_name, attribution))], path(fname),
+                             dpi))
     proj.write()
     done = []
-    for i, (layout, pdf, d) in enumerate(jobs, 1):
-        print(f"    [{i}/{len(jobs)}] {os.path.relpath(pdf, out_dir)} ({d} dpi)")
-        if export(layout, pdf, d):
+    for i, (layouts, pdf, d) in enumerate(jobs, 1):
+        pages = f", {liczba(len(layouts), 'strona', 'strony', 'stron')}" if len(layouts) > 1 else ""
+        print(f"    [{i}/{len(jobs)}] {os.path.relpath(pdf, out_dir)} ({d} dpi{pages})")
+        if export(layouts, pdf, d):
             done.append(pdf)
     return done

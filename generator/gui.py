@@ -143,9 +143,9 @@ class Okno(QWidget):
         self.dpi.addItem(f"600 dpi – ostrzejszy podkład, pliki ok. {zd.SIZE_600}× większe", 600)
         self.uzyj.toggled.connect(self.odswiez)
         self.dpi.currentIndexChanged.connect(self.odswiez)
-        self.legenda = QCheckBox("Legenda na mapie, w niej skala; przy zestawach osobna kartka z legendą")
+        self.legenda = QCheckBox("Legenda ze skalą – w rogu mapy albo na osobnej kartce A4 w tym samym PDF")
         self.rog_legendy = QComboBox()
-        for key, label in zd.ROGI_LEGENDY.items():
+        for key, label in zd.POLOZENIA_LEGENDY.items():
             self.rog_legendy.addItem(label, key)
         self.rog_legendy.setEnabled(False)
         self.legenda.toggled.connect(self.rog_legendy.setEnabled)
@@ -156,7 +156,7 @@ class Okno(QWidget):
         f.addRow("Podkład:", self.podklad)
         f.addRow("Rozdzielczość:", self.dpi)
         f.addRow(self.legenda)
-        f.addRow("Położenie legendy na arkuszu:", self.rog_legendy)
+        f.addRow("Położenie legendy:", self.rog_legendy)
 
         # --- magazyn danych
         self.magazyn = QLineEdit(zd.folder_magazynu())
@@ -512,6 +512,11 @@ class Okno(QWidget):
         except ValueError as e:
             QMessageBox.warning(self, "Magazyn danych", f"{str(e).capitalize()}.")
             return
+        # proces generowania nie ma wejścia, więc pytania zadaje okno, a proces dostaje --tak
+        Yes, No = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        for text, default in zd.pytania(z, zd.przygotuj(z)):
+            if QMessageBox.question(self, "Generuj mapy", text, Yes | No, Yes if default else No) != Yes:
+                return
         os.makedirs(z.out_dir, exist_ok=True)
         path = os.path.join(z.out_dir, "zadanie.json")
         with open(path, "w", encoding="utf-8") as f:
@@ -531,7 +536,7 @@ class Okno(QWidget):
         self.proc.readyReadStandardOutput.connect(self.czytaj)
         self.proc.finished.connect(self.koniec)
         self.proc.errorOccurred.connect(self.blad_procesu)
-        self.proc.start(sys.executable, ["-u", os.path.join(HERE, "mapa.py"), "--zadanie", path])
+        self.proc.start(sys.executable, ["-u", os.path.join(HERE, "mapa.py"), "--zadanie", path, "--tak"])
         self.proc.closeWriteChannel()
         self.zajety(True)
 

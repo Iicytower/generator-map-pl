@@ -20,6 +20,10 @@ SINGLE_MARGIN = 5   # mm, pojedyncze arkusze
 TILE_MARGIN = 10    # mm, arkusze do sklejania
 TILE_OVERLAP = 10   # mm, zakładka między arkuszami
 
+# legenda na osobnej kartce A4 w PDF mapy (zamiast w rogu arkusza)
+LEGENDA_KARTKA = "kartka"
+LEGENDA_KARTKA_PAPER, LEGENDA_KARTKA_MARGIN = "A4", 10
+
 
 # --- wejście -----------------------------------------------------------------------------------
 

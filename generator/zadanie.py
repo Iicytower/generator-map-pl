@@ -3,6 +3,7 @@ import datetime
 import json
 import math
 import os
+import shutil
 import sys
 from dataclasses import dataclass, field
 
@@ -19,16 +20,20 @@ DRZEWOSTANY_KEYS = {"drzewostany"}
 DATA_KEYS = set(GDOS_LAYERS) | OSM_KEYS | BDL_KEYS | DRZEWOSTANY_KEYS  # opcje wymagające pobrania danych
 KLUCZE_WARSTW = [o.key for o in OPCJE]
 DOMYSLNE_WARSTWY = {o.key for o in OPCJE if o.default}
-FORMATY_ARKUSZY = ("A3", "A2", "A1", "A0")
+FORMATY_ARKUSZY = ("A4", "A3", "A2", "A1", "A0")
 FORMATY_ZESTAWOW = ("A4", "A3")
-# położenie legendy na pojedynczych arkuszach
+# położenie legendy na pojedynczych arkuszach: w rogu mapy albo na osobnej kartce A4 w tym samym PDF
 ROGI_LEGENDY = {"lg": "lewy górny róg", "pg": "prawy górny róg", "ld": "lewy dolny róg", "pd": "prawy dolny róg"}
+POLOZENIA_LEGENDY = {**ROGI_LEGENDY, geo.LEGENDA_KARTKA: "osobna kartka A4 w tym samym PDF"}
 # podkład wydruków: wariant wg skali, z kopią 1:10 000 albo oba komplety
 PODKLADY = {"skala": "dobrany do skali wydruku", "10k": "1:10 000", "oba": "oba warianty"}
 DUZO_KARTEK = 40
 # względny czas eksportu i rozmiar PDF przy 600 dpi (pomiar: arkusz A3)
 EXPORT_TIME = {300: 1, 600: 2.5}
 SIZE_600 = "3–4"
+# MB w magazynie na kwadrat (pomiar: 4 kwadraty ze wszystkimi warstwami, razem z indeksami); pozostałe opcje są małe
+MB_NA_KWADRAT = {"drogi_lesne": 1.8, "ulice": 0.8, "wody": 0.8, "drzewostany": 0.4, "szlaki": 0.25}
+MB_NA_KWADRAT_INNE = 0.05
 
 
 # --- ustawienia, folder wyników i magazyn danych ------------------------------------------------
@@ -128,7 +133,7 @@ class Zadanie:
     podklad: str = "skala"    # klucz z PODKLADY
     dpi: int = 300
     uzyj_pobranych: bool = True
-    legenda: str = None       # None albo róg z ROGI_LEGENDY
+    legenda: str = None       # None albo klucz z POLOZENIA_LEGENDY
 
     @property
     def z_10k(self):
@@ -141,6 +146,10 @@ class Zadanie:
     @property
     def out_dir(self):
         return os.path.join(self.folder, self.slug)
+
+    @property
+    def qgz(self):
+        return os.path.join(self.out_dir, f"{self.slug}.qgz")
 
     def do_slownika(self):
         return {"folder": self.folder, "nazwa": self.nazwa, "rog1": list(self.p1), "rog2": list(self.p2),
@@ -208,8 +217,8 @@ def zadanie_ze_slownika(d):
     podklad = d.get("podklad") or "skala"
     if podklad not in PODKLADY:
         raise ValueError(f"nieznany podkład: {podklad} (dozwolone: {', '.join(PODKLADY)})")
-    if legenda is not None and legenda not in ROGI_LEGENDY:
-        raise ValueError(f"nieznane położenie legendy: {legenda} (dozwolone: {', '.join(ROGI_LEGENDY)})")
+    if legenda is not None and legenda not in POLOZENIA_LEGENDY:
+        raise ValueError(f"nieznane położenie legendy: {legenda} (dozwolone: {', '.join(POLOZENIA_LEGENDY)})")
     return Zadanie(folder, nazwa, p1, p2, arkusze, zestawy, warstwy, podklad, dpi,
                    bool(d.get("uzyj_pobranych", True)), legenda)
 
@@ -249,8 +258,13 @@ class Plan:
         return self.brak_10k == 0
 
     def liczba_pdf(self, podklad, legenda=None):
-        # przy legendzie każdy zestaw dostaje dodatkową kartkę z legendą
-        return (len(self.files) + (len(self.sets) if legenda else 0)) * (2 if podklad == "oba" else 1)
+        if legenda == geo.LEGENDA_KARTKA:
+            # każdy arkusz i każdy zestaw (wszystkie kartki) to jeden PDF z kartką legendy
+            n = len(self.singles) + len(self.sets)
+        else:
+            # przy legendzie w rogu każdy zestaw dostaje osobny PDF z legendą
+            n = len(self.files) + (len(self.sets) if legenda else 0)
+        return n * (2 if podklad == "oba" else 1)
 
     def czas_eksportu(self, podklad):
         a3_equiv = sum(geo.PAPER[s.paper][0] * geo.PAPER[s.paper][1] / (420 * 297) for _, s in self.files)
@@ -333,10 +347,51 @@ def opis(z, plan):
     else:
         lines.append(f"Podkład 1:10 000: {'do pobrania' if z.z_10k else 'niewybrany'} – {opis_10k(plan)}")
     if z.legenda:
-        lines.append(f"Legenda: {ROGI_LEGENDY[z.legenda]}" + (", przy zestawach osobna kartka" if plan.sets else ""))
+        if z.legenda == geo.LEGENDA_KARTKA:
+            extra = "; każdy zestaw w jednym PDF: kartki mapy i legenda" if plan.sets else ""
+        else:
+            extra = ", przy zestawach osobna kartka" if plan.sets else ""
+        lines.append(f"Legenda: {POLOZENIA_LEGENDY[z.legenda]}{extra}")
     lines.append(f"Wydruki: {plan.liczba_pdf(z.podklad, z.legenda)} plików PDF, {z.dpi} dpi, "
                  f"eksport ok. {plan.czas_eksportu(z.podklad)[z.dpi]} min")
     return lines
+
+
+def do_pobrania_mb(z, plan):
+    """Szacowany przyrost magazynu po pobraniu brakujących danych."""
+    mb = 0
+    for o in plan.need:
+        keys = magazyn.klucze({o})
+        brak = set(plan.cells) if not z.uzyj_pobranych else set().union(
+            *(plan.magazyn.brakujace(k, plan.cells) for k in keys))
+        mb += len(brak) * MB_NA_KWADRAT.get(o, MB_NA_KWADRAT_INNE)
+    if z.z_10k:
+        mb += magazyn.szacuj_10k(plan.brak_10k)[1]
+    return mb
+
+
+def wolne_mb(folder):
+    while not os.path.isdir(folder):
+        folder = os.path.dirname(folder)
+    return shutil.disk_usage(folder).free / 1e6
+
+
+def pytania(z, plan):
+    """Pytania do potwierdzenia przed startem: (treść, domyślna odpowiedź). Odpowiedź „nie” przerywa generowanie."""
+    out = []
+    if os.path.exists(z.qgz):
+        out.append((f"Projekt QGIS {z.qgz} już istnieje. Zostanie nadpisany, a zmiany wprowadzone w nim ręcznie "
+                    "przepadną. Nadpisać?", False))
+    mb = do_pobrania_mb(z, plan)
+    if mb:
+        # zapas na niedokładny szacunek (gęstość danych OSM bywa różna) i pliki pośrednie pobierania
+        potrzeba = mb * 1.5 + 50
+        wolne = wolne_mb(plan.magazyn.folder)
+        brak = " To może być za mało." if wolne < potrzeba else ""
+        out.append((f"Do pobrania ok. {mb:.0f} MB. Z zapasem potrzeba {potrzeba:.0f} MB wolnego miejsca na dysku "
+                    f"z magazynem danych ({plan.magazyn.folder}), wolne jest {wolne:.0f} MB.{brak} "
+                    "Czy jest tyle miejsca i pobrać dane?", not brak))
+    return out
 
 
 # --- wykonanie -----------------------------------------------------------------------------------
@@ -408,12 +463,12 @@ def wykonaj(z, plan):
     header("Projekt QGIS i wydruki")
     import projekt
     import wydruki
-    qgz = os.path.join(out_dir, f"{slug}.qgz")
+    qgz = z.qgz
     proj = projekt.zbuduj_projekt(qgz, mag.gpkg, magazyn.warstwy_gpkg(plan.need), mag.vrt if with_10k else None,
                                   "cieniowanie" in z.warstwy, plan.box, z.nazwa)
     print(f"  Projekt: {qgz}")
     # wcześniejsze wydruki zostają; nadpisywane są tylko pliki o tej samej nazwie
-    done = wydruki.generuj(proj, plan.files, plan.sets if z.legenda else [], out_dir, slug, z.nazwa,
+    done = wydruki.generuj(proj, plan.files, plan.sets, out_dir, slug, z.nazwa,
                            attribution(complete | ({"cieniowanie"} & z.warstwy), stan),
                            "siatka" in z.warstwy, "siatka_geo" in z.warstwy,
                            [b for b, on in ((projekt.TOPO_NAME, with_scale), (projekt.TOPO10K_NAME, with_10k)) if on],

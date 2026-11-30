@@ -20,7 +20,7 @@ Na mapach mogą się znaleźć:
 - drogi leśne i ścieżki, nazwy ulic (drobnym pismem, opcjonalnie),
 - panujący gatunek drzew w lasach państwowych (sosna, dąb, buk…), jako półprzezroczysty kolor,
 - siatka kilometrowa, siatka kartograficzna (południki i równoleżniki) i cieniowanie rzeźby terenu,
-- legenda nałożona na mapę, razem ze skalą.
+- legenda ze skalą – nałożona na mapę albo na osobnej kartce A4 w tym samym pliku PDF.
 
 ## Wymagania
 
@@ -66,7 +66,7 @@ W oknie:
 
 1. **Obszar:** podaj nazwę i dwa przeciwległe rogi prostokąta. Rozwijana lista nazw pokazuje obszary wygenerowane wcześniej w folderze zapisu. Wybranie obszaru z listy wczytuje jego prostokąt i warstwy.
 2. **Pojedyncze arkusze i zestawy kartek:** zaznacz formaty arkuszy albo dodaj zestawy do sklejenia (skala i format kartek, potem **Dodaj**). Pod spodem od razu widać dobraną skalę albo liczbę kartek.
-3. **Warstwy i opcje:** zaznacz warstwy, wybierz rozdzielczość, podkład (dobrany do skali, 1:10 000 albo oba) i legendę (z rogiem arkusza, w którym ma się znaleźć).
+3. **Warstwy i opcje:** zaznacz warstwy, wybierz rozdzielczość, podkład (dobrany do skali, 1:10 000 albo oba) i legendę (w którym rogu arkusza ma się znaleźć albo czy ma być na osobnej kartce A4).
 4. **Magazyn danych:** folder, w którym program trzyma pobrane dane, zajmowane miejsce oraz przyciski **Wyczyść dane tego obszaru…** i **Wyczyść cały magazyn…**.
 5. **Podsumowanie** pokazuje zasięg danych, liczbę plików PDF, szacowany czas eksportu oraz to, ile danych trzeba dobrać do magazynu.
 6. Kliknij **Generuj mapy…**. Program zapyta, gdzie zapisać mapy, i zacznie pracę. Przebieg widać w panelu po prawej. Przycisk **Przerwij** zatrzymuje pracę.
@@ -88,16 +88,20 @@ Odpowiadaj na pytania i każdą odpowiedź zatwierdzaj klawiszem Enter.
 - **Folder na wyniki.** Program utworzy w nim podfolder z nazwą obszaru. Domyślnie proponuje folder użyty ostatnio.
 - **Nazwa obszaru**, na przykład `Puszcza Kozienicka`. Od niej pochodzi nazwa podfolderu z wynikami.
 - **Dwa przeciwległe rogi prostokąta.** Najprościej skopiować je z Google Maps: kliknij prawym przyciskiem myszy na mapie i kliknij współrzędne, które pojawią się na górze menu. Na przykład `51.70, 21.20`. Można też wpisać stopnie, minuty i sekundy, na przykład `51°42'00"N 21°12'00"E`.
-- **Pojedyncze arkusze:** formaty A3, A2, A1, A0 w dowolnym połączeniu. Każdy arkusz pokazuje cały obszar, a skalę program dobiera sam.
+- **Pojedyncze arkusze:** formaty A4, A3, A2, A1, A0 w dowolnym połączeniu. Każdy arkusz pokazuje cały obszar, a skalę program dobiera sam.
 - **Zestawy do sklejenia:** podajesz skalę (na przykład `1:25 000`) i format kartek A4 lub A3. Program sam wylicza, ile kartek potrzeba. Kartki mają zakładkę 1 cm, oznaczoną kreskami na marginesie.
 - **Warstwy:** lista z numerami. Wpisanie numeru włącza albo wyłącza warstwę.
 - **Podkład:** `skala` – podkład GUGiK dobrany do skali wydruku, `10k` – bardzo szczegółowy podkład 1:10 000, taki jak przy dużym przybliżeniu, `oba` – dwa komplety map, po jednym z każdym podkładem. Przy podkładzie 1:10 000 program podaje, ile danych trzeba będzie pobrać.
 - **Rozdzielczość: 300 albo 600 dpi.** 600 dpi daje ostrzejszy podkład, ale pliki są 3–4 razy większe, a eksport trwa dłużej.
-- **Legenda:** czy ją dodać i w którym rogu arkusza (`lg` – lewy górny, `pg` – prawy górny, `ld` – lewy dolny, `pd` – prawy dolny).
+- **Legenda:** czy ją dodać i gdzie: w rogu arkusza (`lg` – lewy górny, `pg` – prawy górny, `ld` – lewy dolny, `pd` – prawy dolny) albo `kartka` – na osobnej kartce A4 w tym samym pliku PDF.
+- **Potwierdzenia:** jeśli obszar był już generowany, czy nadpisać jego projekt QGIS (ręczne zmiany w nim przepadną); jeśli trzeba coś pobrać – ile miejsca na dysku potrzeba (szacunek z zapasem) i ile jest wolnego. Odpowiedź „nie” przerywa pracę. Te same pytania zadaje okno programu po kliknięciu **Generuj mapy…**.
 
 ### Legenda
 
-Legenda jest nakładana na mapę na półprzezroczystym tle, w wybranym rogu. Pokazuje tylko to, co rzeczywiście widać na danym arkuszu, a pod nią jest skala liczbowa i liniowa. Zestawy kartek do sklejenia dostają zamiast tego osobną kartkę z legendą całego zestawu (plik `…_legenda.pdf`), a na kartkach mapy zostaje sama skala.
+Legenda pokazuje tylko to, co rzeczywiście widać na danym arkuszu, a pod nią jest skala liczbowa i liniowa. Można ją umieścić na dwa sposoby:
+
+- **W rogu mapy** – na półprzezroczystym tle, w wybranym rogu. Na arkuszach A4 jest mniejsza, żeby nie zasłaniać mapy. Zestawy kartek do sklejenia dostają zamiast tego osobny plik z legendą całego zestawu (`…_legenda.pdf`), a na kartkach mapy zostaje sama skala.
+- **Na osobnej kartce A4** (`kartka`) – mapa zostaje niezasłonięta, a legenda trafia na kartkę A4 na końcu tego samego pliku PDF. Przy zestawach wszystkie kartki zestawu i kartka z legendą trafiają do jednego pliku PDF (`…_zestaw1_6xA3_1-25000.pdf`) zamiast osobnych plików dla każdej kartki.
 
 ### Siatki
 
@@ -106,7 +110,7 @@ Legenda jest nakładana na mapę na półprzezroczystym tle, w wybranym rogu. Po
 
 ## Wersja bez pytań
 
-Gdy podasz plik zadania albo argumenty, program nie zadaje pytań. Wyjątkiem jest folder na wyniki: jeśli nie ma go w pliku zadania ani w argumencie `--wyniki`, program o niego zapyta.
+Gdy podasz plik zadania albo argumenty, program nie zadaje pytań. Wyjątki: folder na wyniki – jeśli nie ma go w pliku zadania ani w argumencie `--wyniki`, program o niego zapyta – oraz potwierdzenia nadpisania projektu QGIS i miejsca na dysku (patrz *O co pyta program*). Argument `--tak` odpowiada na te potwierdzenia „tak”, np. w skryptach.
 
 Z pliku zadania zapisanego w oknie programu:
 
@@ -127,16 +131,17 @@ Z argumentami (na Windowsie `mapa.bat` zamiast `./mapa.sh`):
 | `--wyniki FOLDER` | folder na wyniki; obszar trafi do jego podfolderu |
 | `--nazwa NAZWA` | nazwa obszaru |
 | `--rog1 "SZER, DŁ"`, `--rog2 "SZER, DŁ"` | rogi prostokąta; można je pominąć, jeśli obszar był już generowany w tym folderze |
-| `--arkusz A3` | pojedynczy arkusz z całym obszarem (A3, A2, A1, A0); można podać kilka razy |
+| `--arkusz A3` | pojedynczy arkusz z całym obszarem (A4, A3, A2, A1, A0); można podać kilka razy |
 | `--zestaw SKALA [FORMAT]` | zestaw do sklejenia, np. `--zestaw 1:25000 A3`; format A4 albo A3, domyślnie A3; można podać kilka razy |
 | `--warstwy KLUCZE` | warstwy oddzielone przecinkami; domyślnie takie jak przy ostatnim generowaniu obszaru albo domyślne |
 | `--lista-warstw` | wypisuje klucze warstw i kończy pracę |
 | `--podklad skala\|10k\|oba` | podkład wydruków: dobrany do skali, 1:10 000 albo oba warianty; domyślnie `skala` |
 | `--dpi 300` albo `--dpi 600` | rozdzielczość wydruków, domyślnie 300 |
-| `--legenda [RÓG]` | legenda ze skalą na mapie, w rogu `lg`, `pg`, `ld` albo `pd` (domyślnie `lg`); przy zestawach osobna kartka z legendą |
+| `--legenda [POŁOŻENIE]` | legenda ze skalą: w rogu mapy `lg`, `pg`, `ld`, `pd` (domyślnie `lg`) albo `kartka` – na osobnej kartce A4 w tym samym PDF (patrz *Legenda*) |
 | `--pobierz-od-nowa` | pobiera dane zasięgu od nowa, zamiast brać je z magazynu |
 | `--magazyn FOLDER` | folder magazynu pobranych danych; program go zapamiętuje |
-| `--wyczysc-dane [NAZWA]` | usuwa z magazynu dane obszaru o podanej nazwie (z folderu `--wyniki` albo ostatnio używanego); bez nazwy usuwa cały magazyn |
+| `--tak` | odpowiada „tak” na pytania o nadpisanie istniejącego projektu QGIS i o miejsce na dysku |
+| `--wyczysc-dane [NAZWA]` | usuwa z magazynu dane obszaru o podanej nazwie (z folderu `--wyniki` albo ostatnio używanego); bez nazwy usuwa cały magazyn; przed usunięciem pyta o potwierdzenie |
 
 Przykładowy plik zadania:
 
@@ -156,7 +161,7 @@ Przykładowy plik zadania:
 }
 ```
 
-`"legenda": null` albo brak tego pola oznacza mapy bez legendy.
+`"legenda"` przyjmuje te same wartości co `--legenda`; `null` albo brak tego pola oznacza mapy bez legendy.
 
 ## Gdzie są gotowe mapy
 
@@ -181,7 +186,7 @@ Magazyn to jedna mapa całej Polski podzielona na kwadraty ok. 11 × 11 km. Prog
 Czyszczenie:
 
 - **Wyczyść dane tego obszaru…** (albo `--wyczysc-dane NAZWA`) usuwa kwadraty pod obszarem i obiekty leżące w całości w nich; obiekty wychodzące poza te kwadraty (np. duże obszary Natura 2000) zostają. Dotyczy to też innych obszarów w tym miejscu – przy następnym generowaniu program pobierze te kwadraty ponownie.
-- **Wyczyść cały magazyn…** (albo `--wyczysc-dane` bez nazwy) usuwa wszystkie pobrane dane.
+- **Wyczyść cały magazyn…** (albo `--wyczysc-dane` bez nazwy) usuwa wszystkie pobrane dane. Usuwane są tylko pliki utworzone przez program, inne pliki w folderze magazynu zostają.
 
 Wydruki PDF zostają. Projekty `.qgz` otworzą się bez usuniętych danych, dopóki obszar nie zostanie wygenerowany ponownie.
 

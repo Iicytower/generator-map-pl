@@ -9,6 +9,7 @@ import json
 import math
 import os
 import shutil
+import tempfile
 import time
 
 from osgeo import gdal, ogr
@@ -129,11 +130,16 @@ class Magazyn:
         elif os.path.exists(self.vrt):
             os.remove(self.vrt)
 
+    def pliki(self):
+        """Pliki utworzone przez program. Folder magazynu wskazuje użytkownik, więc mogą w nim leżeć też jego pliki.
+        pokrycie.json jest pierwsze: przy nieudanym usuwaniu lepiej zgubić pokrycie niż dane, które ono opisuje."""
+        names = [self.plik_pokrycia, self.plik_pokrycia + ".tmp"]
+        names += [self.gpkg + s for s in ("", "-wal", "-shm", "-journal")]
+        names += [self.vrt, self.vrt + ".aux.xml"]
+        return [p for p in names if os.path.isfile(p)] + sorted(glob.glob(os.path.join(self.kafle, "*.tif")))
+
     def rozmiar_mb(self):
-        total = 0
-        for root, _, files in os.walk(self.folder):
-            total += sum(os.path.getsize(os.path.join(root, f)) for f in files)
-        return total / 1e6
+        return sum(os.path.getsize(p) for p in self.pliki()) / 1e6
 
 
 def plan_pobierania(mag, keys, cells, maks, wszystkie=False):
@@ -180,10 +186,17 @@ def liczba_zapytan_osm(mag, opcje, cells, wszystkie=False):
 def pobierz(mag, opcje, box, z_10k, date):
     """Pobiera do magazynu brakujące kwadraty dla opcji warstw i zasięgu box (PL-1992).
     Zwraca listę opisów źródeł, których nie udało się pobrać."""
+    # pliki pośrednie w folderze tymczasowym systemu: stały podfolder w magazynie mógłby być folderem użytkownika
+    os.makedirs(mag.folder, exist_ok=True)
+    raw = tempfile.mkdtemp(prefix="generator-map-pl-")
+    try:
+        return _pobierz(mag, opcje, box, z_10k, date, raw)
+    finally:
+        shutil.rmtree(raw, ignore_errors=True)
+
+
+def _pobierz(mag, opcje, box, z_10k, date, raw):
     cells = komorki(box)
-    raw = os.path.join(mag.folder, "pobieranie")
-    shutil.rmtree(raw, ignore_errors=True)
-    os.makedirs(raw)
     failed = []
     anything = False
     for label, keys, maks, pauza, fn in _zrodla(mag, klucze(opcje), raw):
@@ -222,7 +235,6 @@ def pobierz(mag, opcje, box, z_10k, date):
                     break
                 mag.oznacz([TOPO10K], {(c, r)}, date)
             mag.zbuduj_vrt()
-    shutil.rmtree(raw, ignore_errors=True)
     if not anything:
         print("  wszystkie dane są już w magazynie")
     return failed
@@ -232,7 +244,11 @@ def wyczysc(mag, box=None, keys=None):
     """Bez zasięgu: cały magazyn. Z zasięgiem: kwadraty pod nim (dla podanych kluczy pokrycia albo wszystkich)
     i obiekty leżące w całości w tych kwadratach."""
     if box is None:
-        shutil.rmtree(mag.folder, ignore_errors=True)
+        for p in mag.pliki():
+            os.remove(p)
+        for d in (mag.kafle, mag.folder):
+            if os.path.isdir(d) and not os.listdir(d):
+                os.rmdir(d)
         mag.pokrycie = {}
         return
     cells = komorki(box)
