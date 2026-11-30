@@ -1,3 +1,5 @@
+# UWAGA! projekt vibekodowany z Claude Code
+
 # Generator map turystycznych (Polska)
 
 Program przygotowuje gotowe do druku mapy turystyczne wybranego fragmentu Polski. Wystarczy podać nazwę obszaru i współrzędne dwóch rogów prostokąta, wybrać formaty kartek i warstwy. Resztę program robi sam: pobiera dane, dobiera skalę i zapisuje mapy w plikach PDF. Mapę całego obszaru można też zapisać jako obraz PNG albo GeoTIFF w wybranej skali (patrz *Obrazy*).
