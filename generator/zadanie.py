@@ -172,11 +172,16 @@ class Zadanie:
 
     def do_slownika(self):
         return {"folder": self.folder, "nazwa": self.nazwa, "rog1": list(self.p1), "rog2": list(self.p2),
-                "arkusze": self.arkusze, "zestawy": [{"skala": s, "format": p} for s, p in self.zestawy],
-                "warstwy": sorted(self.warstwy), "podklady": self.podklady, "dpi": self.dpi,
-                "uzyj_pobranych": self.uzyj_pobranych, "legenda": self.legenda, "czarno_biale": self.czarno_biale,
-                "obrazy": self.obrazy, "obraz_dpi": self.obraz_dpi, "obraz_formaty": self.obraz_formaty,
-                "obraz_podzial": self.obraz_podzial}
+                "uzyj_pobranych": self.uzyj_pobranych, **ustawienia_do_slownika(vars(self))}
+
+
+def ustawienia_do_slownika(u):
+    """Sprawdzone ustawienia wydruków (pola Zadania poza folderem, obszarem i doborem danych z magazynu) w postaci
+    pliku zadania – to zapisuje profil."""
+    return {"arkusze": u["arkusze"], "zestawy": [{"skala": s, "format": p} for s, p in u["zestawy"]],
+            "warstwy": sorted(u["warstwy"]), "podklady": u["podklady"], "dpi": u["dpi"], "legenda": u["legenda"],
+            "czarno_biale": u["czarno_biale"], "obrazy": u["obrazy"], "obraz_dpi": u["obraz_dpi"],
+            "obraz_formaty": u["obraz_formaty"], "obraz_podzial": u["obraz_podzial"]}
 
 
 def _punkt(v):
@@ -208,7 +213,12 @@ def zadanie_ze_slownika(d):
     else:
         raise ValueError("podaj oba narożniki obszaru")
     sprawdz_obszar(p1, p2)
+    return Zadanie(folder, nazwa, p1, p2, uzyj_pobranych=bool(d.get("uzyj_pobranych", True)),
+                   **ustawienia_ze_slownika(d, meta))
 
+
+def ustawienia_ze_slownika(d, meta=None):
+    """Sprawdzone ustawienia wydruków (jak w ustawienia_do_slownika). Brakujące warstwy bierze z zapisanego obszaru."""
     arkusze = list(dict.fromkeys(str(a).strip().upper() for a in d.get("arkusze") or []))
     zle = [a for a in arkusze if a not in FORMATY_ARKUSZY]
     if zle:
@@ -252,9 +262,10 @@ def zadanie_ze_slownika(d):
         raise ValueError("wybierz co najmniej jeden podkład")
     if legenda is not None and legenda not in POLOZENIA_LEGENDY:
         raise ValueError(f"nieznane położenie legendy: {legenda} (dozwolone: {', '.join(POLOZENIA_LEGENDY)})")
-    return Zadanie(folder, nazwa, p1, p2, arkusze, zestawy, warstwy, podklady, dpi,
-                   bool(d.get("uzyj_pobranych", True)), legenda, bool(d.get("czarno_biale", False)),
-                   obrazy, obraz_dpi, [f for f in FORMATY_OBRAZU if f in formaty], bool(d.get("obraz_podzial")))
+    return {"arkusze": arkusze, "zestawy": zestawy, "warstwy": warstwy, "podklady": podklady, "dpi": dpi,
+            "legenda": legenda, "czarno_biale": bool(d.get("czarno_biale", False)), "obrazy": obrazy,
+            "obraz_dpi": obraz_dpi, "obraz_formaty": [f for f in FORMATY_OBRAZU if f in formaty],
+            "obraz_podzial": bool(d.get("obraz_podzial"))}
 
 
 # --- plan ----------------------------------------------------------------------------------------

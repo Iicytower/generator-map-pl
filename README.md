@@ -74,12 +74,15 @@ Na Linuksie z QGIS-em z Flatpaka nie rozpakowuj programu do `/tmp`, bo QGIS z Fl
 
 W oknie:
 
-1. **Obszar:** podaj nazwę i dwa przeciwległe rogi prostokąta. Rozwijana lista nazw pokazuje obszary wygenerowane wcześniej w folderze zapisu. Wybranie obszaru z listy wczytuje jego prostokąt i warstwy.
-2. **Pojedyncze arkusze i zestawy kartek:** zaznacz formaty arkuszy albo dodaj zestawy do sklejenia (skala i format kartek, potem **Dodaj**). Pod spodem od razu widać dobraną skalę albo liczbę kartek. **Obrazy:** dodaj skale obrazów (PNG / GeoTIFF) – lista pokazuje wymiary w pikselach i szacowany rozmiar plików (patrz *Obrazy*).
-3. **Warstwy, podkłady i opcje:** zaznacz warstwy i podkłady (każdy zaznaczony podkład to osobny komplet PDF), wybierz rozdzielczość i legendę (w którym rogu arkusza ma się znaleźć albo czy ma być na osobnej kartce A4).
-4. **Magazyn danych:** folder, w którym program trzyma pobrane dane, zajmowane miejsce oraz przyciski **Wyczyść dane tego obszaru…** i **Wyczyść cały magazyn…**.
-5. **Podsumowanie** pokazuje zasięg danych, liczbę plików PDF, szacowany czas eksportu oraz to, ile danych trzeba dobrać do magazynu.
-6. Kliknij **Generuj mapy…**. Program zapyta, gdzie zapisać mapy, i zacznie pracę. Przebieg widać w panelu po prawej. Przycisk **Przerwij** zatrzymuje pracę.
+1. **Profil** (opcjonalnie): wybierz zapisany profil i kliknij **Wczytaj** – ustawi wydruki, warstwy, podkłady i opcje (patrz *Profile*). Wybranie potem zapisanego obszaru z listy nazw wczytuje warstwy tego obszaru – obowiązuje to, co wczytano ostatnio.
+2. **Obszar:** podaj nazwę i dwa przeciwległe rogi prostokąta. Rozwijana lista nazw pokazuje obszary wygenerowane wcześniej w folderze zapisu. Wybranie obszaru z listy wczytuje jego prostokąt i warstwy.
+3. **Pojedyncze arkusze i zestawy kartek:** zaznacz formaty arkuszy albo dodaj zestawy do sklejenia (skala i format kartek, potem **Dodaj**). Pod spodem od razu widać dobraną skalę albo liczbę kartek. **Obrazy:** dodaj skale obrazów (PNG / GeoTIFF) – lista pokazuje wymiary w pikselach i szacowany rozmiar plików (patrz *Obrazy*).
+4. **Warstwy, podkłady i opcje:** zaznacz warstwy i podkłady (każdy zaznaczony podkład to osobny komplet PDF), wybierz rozdzielczość i legendę (w którym rogu arkusza ma się znaleźć albo czy ma być na osobnej kartce A4).
+5. **Magazyn danych:** folder, w którym program trzyma pobrane dane, zajmowane miejsce oraz przyciski **Wyczyść dane tego obszaru…** i **Wyczyść cały magazyn…**.
+6. **Podsumowanie** pokazuje zasięg danych, liczbę plików PDF, szacowany czas eksportu oraz to, ile danych trzeba dobrać do magazynu.
+7. Kliknij **Generuj mapy…**. Program zapyta, gdzie zapisać mapy, i zacznie pracę. Przebieg widać w panelu po prawej. Przycisk **Przerwij** zatrzymuje pracę.
+
+**Zapisz jako nowy…**, **Nadpisz**, **Zmień nazwę…** i **Usuń…** w sekcji **Profil** zarządzają profilami (patrz *Profile*).
 
 **Zapisz zadanie…** zapisuje wszystkie ustawienia w pliku JSON, a **Wczytaj zadanie…** je przywraca. Takiego pliku można też użyć w wersji bez pytań.
 
@@ -98,6 +101,7 @@ Odpowiadaj na pytania i każdą odpowiedź zatwierdzaj klawiszem Enter.
 - **Folder na wyniki.** Program utworzy w nim podfolder z nazwą obszaru. Domyślnie proponuje folder użyty ostatnio.
 - **Nazwa obszaru**, na przykład `Puszcza Kozienicka`. Od niej pochodzi nazwa podfolderu z wynikami.
 - **Dwa przeciwległe rogi prostokąta.** Najprościej skopiować je z Google Maps: kliknij prawym przyciskiem myszy na mapie i kliknij współrzędne, które pojawią się na górze menu. Na przykład `51.70, 21.20`. Można też wpisać stopnie, minuty i sekundy, na przykład `51°42'00"N 21°12'00"E`.
+- **Profil:** numer zapisanego profilu albo Enter, aby ustawić wszystko samemu. Wybrany profil ustawia wydruki, warstwy, podkłady, legendę, wydruki czarno-białe i rozdzielczość – o nie program już nie pyta (patrz *Profile*).
 - **Pojedyncze arkusze:** formaty A4, A3, A2, A1, A0 w dowolnym połączeniu. Każdy arkusz pokazuje cały obszar, a skalę program dobiera sam.
 - **Zestawy do sklejenia:** podajesz skalę (na przykład `1:25 000`) i format kartek A4 lub A3. Program sam wylicza, ile kartek potrzeba. Kartki mają zakładkę 1 cm, oznaczoną kreskami na marginesie.
 - **Obrazy:** skale obrazów z całym obszarem, format (`png`, `tif` albo oba), rozdzielczość 150, 300 albo 600 dpi oraz – przy dużych obrazach – czy podzielić je na części (patrz *Obrazy*).
@@ -106,6 +110,7 @@ Odpowiadaj na pytania i każdą odpowiedź zatwierdzaj klawiszem Enter.
 - **Rozdzielczość: 300 albo 600 dpi.** 600 dpi daje ostrzejszy podkład, ale pliki są 3–4 razy większe, a eksport trwa dłużej.
 - **Wydruki czarno-białe:** cała mapa w skali szarości (patrz *Wydruki czarno-białe*).
 - **Legenda:** czy ją dodać i gdzie: w rogu arkusza (`lg` – lewy górny, `pg` – prawy górny, `ld` – lewy dolny, `pd` – prawy dolny) albo `kartka` – na osobnej kartce A4 w tym samym pliku PDF.
+- **Zapisanie profilu** (tylko bez wybranego profilu): czy zapisać wybrane ustawienia jako profil i pod jaką nazwą.
 - **Potwierdzenia:** jeśli obszar był już generowany, czy nadpisać jego projekt QGIS (ręczne zmiany w nim przepadną); czy eksportować duży obraz bez dzielenia; jeśli trzeba coś pobrać – ile miejsca na dysku potrzeba (szacunek z zapasem) i ile jest wolnego. Odpowiedź „nie” przerywa pracę. Te same pytania zadaje okno programu po kliknięciu **Generuj mapy…**.
 
 ### Legenda
@@ -190,6 +195,12 @@ Z pliku zadania zapisanego w oknie programu:
 ./mapa.sh --zadanie ~/Mapy/kozienice.json
 ```
 
+Z profilem (patrz *Profile*):
+
+```
+./mapa.sh --profil "Góry (OpenTopoMap)" --wyniki ~/Mapy --nazwa "Tatry Zachodnie" --rog1 "49.30, 19.75" --rog2 "49.20, 19.95"
+```
+
 Z argumentami (na Windowsie `mapa.bat` zamiast `./mapa.sh`):
 
 ```
@@ -200,6 +211,10 @@ Z argumentami (na Windowsie `mapa.bat` zamiast `./mapa.sh`):
 | Argument | Znaczenie |
 |---|---|
 | `--zadanie PLIK` | plik zadania JSON; pozostałe argumenty nadpisują jego wartości |
+| `--profil NAZWA` | ustawienia wydruków, warstw i podkładów z profilu; łączy się tylko z `--wyniki`, `--nazwa`, `--rog1`, `--rog2`, `--pobierz-od-nowa`, `--magazyn` i `--tak` – z `--zadanie` i argumentami ustawień wydruków program kończy się błędem |
+| `--lista-profili` | wypisuje zapisane profile i kończy pracę |
+| `--zapisz-profil NAZWA` | zapisuje ustawienia wydruków z podanych argumentów (albo z `--zadanie`) jako profil, bez generowania map; profil o tej nazwie zostaje nadpisany |
+| `--usun-profil NAZWA` | usuwa profil i kończy pracę |
 | `--wyniki FOLDER` | folder na wyniki; obszar trafi do jego podfolderu |
 | `--nazwa NAZWA` | nazwa obszaru |
 | `--rog1 "SZER, DŁ"`, `--rog2 "SZER, DŁ"` | rogi prostokąta; można je pominąć, jeśli obszar był już generowany w tym folderze |
@@ -240,6 +255,24 @@ Przykładowy plik zadania:
 ```
 
 `"podklady"` to lista kluczy jak w `--podklad`. Pliki zadań ze starszej wersji z polem `"podklad"` (`skala`, `10k` albo `oba`) nadal działają. `"legenda"` przyjmuje te same wartości co `--legenda`; `null` albo brak tego pola oznacza mapy bez legendy. `"czarno_biale": true` daje wydruki w skali szarości.
+
+## Profile
+
+Profil to zapisany zestaw ustawień: pojedyncze arkusze, zestawy kartek, obrazy (skale, formaty, rozdzielczość, dzielenie), warstwy, podkłady, rozdzielczość wydruków, legenda i wydruki czarno-białe. Profil nie zawiera folderu na wyniki, nazwy ani rogów obszaru, więc ten sam profil pasuje do każdego obszaru. Nie zawiera też wyboru „użyj danych z magazynu”.
+
+Przy pierwszym uruchomieniu program tworzy trzy przykładowe profile:
+
+- **Góry (OpenTopoMap)** – podkład OpenTopoMap, szlaki, schroniska, szczyty, skały, punkty widokowe, źródła, wody, parki narodowe i rezerwaty, siatka kartograficzna; zestaw 1:25 000 na kartkach A3, legenda na osobnej kartce.
+- **Las i biwak (mapa 1:10 000)** – podkład GUGiK 1:10 000, „Zanocuj w lesie”, baza noclegowa LP, gatunki drzew, drogi leśne, szlaki, biwaki, źródła, sklepy, formy ochrony przyrody, siatka kilometrowa; zestaw 1:25 000 na kartkach A4, legenda na osobnej kartce.
+- **Turystyczna bez podkładu** – pełna mapa z danych OSM: drogi, kolej, miejscowości, zabudowa, budynki, wody, pokrycie terenu, poziomice, szczyty, obiekty orientacyjne i turystyka; arkusz A3 i zestaw 1:25 000 na kartkach A4, legenda w prawym dolnym rogu.
+
+Profile można tworzyć, zmieniać i usuwać – także przykładowe. Usunięty przykładowy profil nie wraca.
+
+- **W oknie** – sekcja **Profil** na górze formularza: **Wczytaj** ustawia formularz według profilu (folder, nazwa i rogi zostają), **Zapisz jako nowy…** zapisuje bieżące ustawienia pod nową nazwą, **Nadpisz** zapisuje je w wybranym profilu, **Zmień nazwę…** i **Usuń…**. Żeby zmienić profil: wczytaj go, zmień ustawienia i kliknij **Nadpisz**.
+- **W terminalu z pytaniami** – po podaniu obszaru program pokazuje listę profili; bez profilu na końcu pyta, czy zapisać ustawienia jako profil.
+- **Bez pytań** – `--profil`, `--lista-profili`, `--zapisz-profil`, `--usun-profil` (patrz tabela argumentów).
+
+Profile są w pliku `profile.json` w domyślnym folderze magazynu: na Linuksie `~/.cache/generator-map-pl/profile.json`, na Windowsie `%LOCALAPPDATA%\generator-map-pl\profile.json` – także wtedy, gdy magazyn danych jest w innym folderze. Dzięki temu przetrwają podmianę folderu programu na nowszą wersję. Czyszczenie magazynu nie usuwa profili. Profile mają ten sam układ pól co plik zadania (bez `folder`, `nazwa`, `rog1`, `rog2` i `uzyj_pobranych`).
 
 ## Podkłady
 

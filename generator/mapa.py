@@ -16,6 +16,7 @@ except ImportError:
 import geo
 import magazyn
 import podklady as pk
+import profile_ustawien as pu
 import zadanie as zd
 from warstwy import OPCJE, czesci, normalizuj
 
@@ -219,6 +220,50 @@ def ask_layers(selected):
                 print(f"  ! Pomijam „{tok}”")
 
 
+def wczytaj_profile():
+    try:
+        return pu.wczytaj()
+    except (OSError, ValueError) as e:
+        sys.exit(f"Błąd: {e}")
+
+
+def ask_profil():
+    """Nazwa wybranego profilu albo None – wtedy program pyta o wszystkie ustawienia."""
+    try:
+        profile = pu.wczytaj()
+    except (OSError, ValueError) as e:
+        print(f"  ! Pomijam profile: {e}")
+        return None
+    if not profile:
+        return None
+    header("Profil – zapisane ustawienia wydruków, warstw i podkładów")
+    nazwy = list(profile)
+    for i, nazwa in enumerate(nazwy, 1):
+        print(f"    {i}. {nazwa} – {pu.opis(profile[nazwa])}")
+
+    def parse(text):
+        if not text.isdigit() or not 1 <= int(text) <= len(nazwy):
+            raise ValueError(f"wpisz numer od 1 do {len(nazwy)} albo Enter")
+        return nazwy[int(text) - 1]
+    return ask_parsed("Numer profilu albo Enter, aby wybrać ustawienia samemu: ", parse, "") or None
+
+
+def ask_zapisz_profil(z):
+    if not ask_yn("  Zapisać te ustawienia (bez obszaru) jako profil?", False):
+        return
+    profile = wczytaj_profile()
+    while True:
+        nazwa = ask_parsed("  Nazwa profilu: ", parse_name)
+        if nazwa not in profile or ask_yn(f"  Profil „{nazwa}” już istnieje. Nadpisać?", False):
+            break
+    try:
+        pu.zapisz(nazwa, z.do_slownika())
+    except (OSError, ValueError) as e:
+        print(f"  ! Nie udało się zapisać profilu: {e}")
+        return
+    print(f"  Zapisano profil „{nazwa}” w {pu.PLIK}")
+
+
 # --- tryb z pytaniami ----------------------------------------------------------------------------
 
 def interaktywnie(tak):
@@ -232,23 +277,42 @@ def interaktywnie(tak):
     z.p1, z.p2 = ask_area(meta)
     box = geo.ll_box_to_2180(z.p1, z.p2)
 
-    z.arkusze, z.zestawy = ask_products(box)
-    ask_images(z, box)
-    if not z.arkusze and not z.zestawy and not z.obrazy:
-        sys.exit("Nie wybrano żadnych wydruków – koniec.")
-    z.warstwy = ask_layers(normalizuj(meta["layers"] if meta else zd.DOMYSLNE_WARSTWY))
+    profil = ask_profil()
+    if profil:
+        try:
+            ustawienia = zd.ustawienia_ze_slownika(pu.profil(profil))
+        except ValueError as e:
+            sys.exit(f"Błąd w profilu „{profil}”: {e}")
+        for key, val in ustawienia.items():
+            setattr(z, key, val)
+    else:
+        z.arkusze, z.zestawy = ask_products(box)
+        ask_images(z, box)
+        if not z.arkusze and not z.zestawy and not z.obrazy:
+            sys.exit("Nie wybrano żadnych wydruków – koniec.")
+        z.warstwy = ask_layers(normalizuj(meta["layers"] if meta else zd.DOMYSLNE_WARSTWY))
     plan = zd.przygotuj(z)
 
     header("Podsumowanie")
-    dw, dh = geo.size_km(plan.data_box)
-    print(f"  Zasięg danych (wszystkie arkusze + 0,5 km): {dw:.1f} × {dh:.1f} km ({dw * dh:.0f} km²)")
-    print(f"  Magazyn danych: {plan.magazyn.folder}")
+    if not profil:
+        dw, dh = geo.size_km(plan.data_box)
+        print(f"  Zasięg danych (wszystkie arkusze + 0,5 km): {dw:.1f} × {dh:.1f} km ({dw * dh:.0f} km²)")
+        print(f"  Magazyn danych: {plan.magazyn.folder}")
     if plan.need and plan.stan:
         z.uzyj_pobranych = ask_yn(
             f"  Magazyn ma dane dla {'całego' if plan.kompletne else 'części'} zasięgu (najstarsze z {plan.stan}). "
             "Użyć ich" + ("" if plan.kompletne else " i pobrać tylko brakujące") + "?", True)
         if not z.uzyj_pobranych:
             plan = zd.przygotuj(z)
+    if profil:
+        print(f"  Profil: {profil}")
+        for line in zd.opis(z, plan):
+            print(f"  {line}")
+        potwierdz(z, plan, tak)
+        if not ask_yn("Rozpocząć?", True):
+            sys.exit("Przerwano.")
+        zd.wykonaj(z, plan)
+        return
     if plan.need:
         print(f"  {zd.opis_danych(z, plan)}")
 
@@ -265,6 +329,7 @@ def interaktywnie(tak):
           f"pliki ok. {zd.SIZE_600}× większe, eksport ok. {est[600]} min.\n"
           "  Przy 600 dpi wariant wg skali dostaje dokładniejszą mapę GUGiK (inny wygląd niż przy 300 dpi).")
     z.dpi = ask_parsed("  Rozdzielczość wydruków, 300 albo 600 [300]: ", parse_dpi, 300)
+    ask_zapisz_profil(z)
     potwierdz(z, plan, tak)
     if not ask_yn("Rozpocząć?", True):
         sys.exit("Przerwano.")
@@ -286,6 +351,14 @@ def argumenty():
         description="Generator map turystycznych. Bez argumentów pyta krok po kroku.",
         epilog="Przykład: mapa.sh --wyniki ~/Mapy --nazwa \"Puszcza Kozienicka\" --rog1 \"51.70, 21.20\" "
                "--rog2 \"51.50, 21.60\" --arkusz A1 --zestaw 1:25000 A3")
+    p.add_argument("--profil", metavar="NAZWA",
+                   help="ustawienia wydruków, warstw i podkładów z zapisanego profilu (lista: --lista-profili); "
+                        "łączy się tylko z --wyniki, --nazwa, --rog1, --rog2, --pobierz-od-nowa, --magazyn, --tak")
+    p.add_argument("--lista-profili", action="store_true", help="wypisz zapisane profile i zakończ")
+    p.add_argument("--zapisz-profil", metavar="NAZWA",
+                   help="zapisz ustawienia wydruków z podanych argumentów (albo z --zadanie) jako profil, bez "
+                        "generowania map; istniejący profil o tej nazwie zostanie nadpisany")
+    p.add_argument("--usun-profil", metavar="NAZWA", help="usuń zapisany profil i zakończ")
     p.add_argument("--zadanie", metavar="PLIK", help="plik zadania JSON (np. zapisany w oknie programu); "
                                                      "pozostałe flagi nadpisują jego wartości")
     p.add_argument("--wyniki", metavar="FOLDER", help="folder na wyniki; obszar trafi do jego podfolderu")
@@ -331,7 +404,12 @@ def argumenty():
     return p.parse_args()
 
 
-def bez_pytan(args):
+# argumenty ustawień wydruków – zamiast nich można podać --profil
+USTAWIENIA_ARG = ("zadanie", "arkusz", "zestaw", "obraz", "format_obrazu", "dpi_obrazu", "dziel_obrazy", "warstwy",
+                  "podklad", "dpi", "legenda", "czarno_biale")
+
+
+def slownik_z_argumentow(args):
     d = {}
     if args.zadanie:
         with open(args.zadanie, encoding="utf-8") as f:
@@ -358,6 +436,19 @@ def bez_pytan(args):
         d["uzyj_pobranych"] = False
     if args.czarno_biale:
         d["czarno_biale"] = True
+    return d
+
+
+def bez_pytan(args):
+    d = slownik_z_argumentow(args)
+    if args.profil:
+        zle = [f"--{k.replace('_', '-')}" for k in USTAWIENIA_ARG if getattr(args, k) not in (None, False)]
+        if zle:
+            sys.exit(f"Albo profil, albo własne ustawienia wydruków: --profil nie łączy się z {', '.join(zle)}.")
+        try:
+            d.update(pu.profil(args.profil))
+        except (OSError, ValueError) as e:
+            sys.exit(f"Błąd: {e}")
     if not d.get("folder"):
         d["folder"] = ask_folder()
     try:
@@ -370,6 +461,34 @@ def bez_pytan(args):
         print(f"  {line}")
     potwierdz(z, plan, args.tak)
     zd.wykonaj(z, plan)
+
+
+def lista_profili():
+    profile = wczytaj_profile()
+    print(f"Profile ({pu.PLIK}):")
+    for nazwa, d in profile.items():
+        print(f"  {nazwa} – {pu.opis(d)}")
+    if not profile:
+        print("  brak")
+
+
+def zapisz_profil(args):
+    if args.profil:
+        sys.exit("--zapisz-profil zapisuje ustawienia z argumentów, nie łączy się z --profil.")
+    istnieje = args.zapisz_profil.strip() in wczytaj_profile()
+    try:
+        pu.zapisz(args.zapisz_profil, slownik_z_argumentow(args))
+    except (OSError, ValueError) as e:
+        sys.exit(f"Błąd: {e}")
+    print(f"{'Nadpisano' if istnieje else 'Zapisano'} profil „{args.zapisz_profil.strip()}” w {pu.PLIK}")
+
+
+def usun_profil(args):
+    try:
+        pu.usun(args.usun_profil)
+    except (OSError, ValueError) as e:
+        sys.exit(f"Błąd: {e}")
+    print(f"Usunięto profil „{args.usun_profil}”.")
 
 
 def wyczysc_dane(args):
@@ -408,6 +527,15 @@ def main():
             sys.exit(f"Błąd: {e}")
     if args.wyczysc_dane is not None:
         wyczysc_dane(args)
+        return
+    if args.lista_profili:
+        lista_profili()
+        return
+    if args.usun_profil is not None:
+        usun_profil(args)
+        return
+    if args.zapisz_profil is not None:
+        zapisz_profil(args)
         return
     if any(v not in (None, False) for k, v in vars(args).items() if k not in ("lista_warstw", "magazyn", "tak")):
         bez_pytan(args)

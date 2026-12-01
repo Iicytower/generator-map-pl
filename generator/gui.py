@@ -11,14 +11,15 @@ import sys
 from qgis.PyQt.QtCore import Qt, QProcess, QProcessEnvironment, QUrl
 from qgis.PyQt.QtGui import QDesktopServices, QFontDatabase, QTextCursor
 from qgis.PyQt.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSplitter,
-    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
+    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
+    QSplitter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 import geo
 import magazyn
 import podklady as pk
+import profile_ustawien as pu
 import zadanie as zd
 from warstwy import OPCJE, normalizuj
 
@@ -40,6 +41,29 @@ class Okno(QWidget):
         self.proc = None
         self.decoder = None
         self.metas = {}
+        self.zapisane_profile = {}
+
+        # --- profile
+        self.profil = QComboBox()
+        self.profil.currentTextChanged.connect(self.opisz_profil)
+        self.info_profil = QLabel()
+        self.info_profil.setWordWrap(True)
+        row_prof = QHBoxLayout()
+        row_prof.addWidget(self.profil, 1)
+        for label, slot in (("Wczytaj", self.wczytaj_profil), ("Zapisz jako nowy…", self.zapisz_profil_jako),
+                            ("Nadpisz", self.nadpisz_profil), ("Zmień nazwę…", self.zmien_nazwe_profilu),
+                            ("Usuń…", self.usun_profil)):
+            b = QPushButton(label)
+            b.clicked.connect(slot)
+            row_prof.addWidget(b)
+        box_profil = QGroupBox("Profil – zapisane ustawienia wydruków, warstw i podkładów (bez folderu i obszaru)")
+        v = QVBoxLayout(box_profil)
+        v.addLayout(row_prof)
+        v.addWidget(self.info_profil)
+        hint = QLabel("Wczytaj ustawia formularz według profilu (poza folderem, nazwą i narożnikami). Nadpisz "
+                      f"zapisuje w profilu bieżące ustawienia formularza. Profile są w pliku {pu.PLIK}.")
+        hint.setWordWrap(True)
+        v.addWidget(hint)
 
         # --- folder i obszar
         self.folder = QLineEdit(zd.ostatni_folder())
@@ -261,7 +285,7 @@ class Okno(QWidget):
 
         form = QWidget()
         v = QVBoxLayout(form)
-        for w in (box_obszar, box_ark, box_zes, box_obr, box_warstwy, box_podklady, box_opcje, box_mag, box_pods):
+        for w in (box_profil, box_obszar, box_ark, box_zes, box_obr, box_warstwy, box_podklady, box_opcje, box_mag, box_pods):
             v.addWidget(w)
         v.addStretch()
         scroll = QScrollArea()
@@ -314,6 +338,7 @@ class Okno(QWidget):
         self.resize(1200, 820)
         self.wczytaj_liste_obszarow()
         self.odswiez_magazyn()
+        self.odswiez_profile()
         self.odswiez()
 
     # --- formularz ------------------------------------------------------------------------------
@@ -513,6 +538,97 @@ class Okno(QWidget):
             self.podsumowanie.setText("\n".join(zd.opis(z, zd.przygotuj(z))))
         except ValueError as e:
             self.podsumowanie.setText(f"Do uzupełnienia: {e}.")
+
+    # --- profile -------------------------------------------------------------------------------
+
+    def profile(self):
+        try:
+            return pu.wczytaj()
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "Profile", f"Nie udało się wczytać profili: {e}")
+            return {}
+
+    def odswiez_profile(self, wybrany=None):
+        wybrany = wybrany or self.profil.currentText()
+        self.profil.blockSignals(True)
+        self.profil.clear()
+        self.zapisane_profile = self.profile()
+        self.profil.addItems(list(self.zapisane_profile))
+        if wybrany:
+            self.profil.setCurrentText(wybrany)
+        self.profil.blockSignals(False)
+        self.opisz_profil()
+
+    def opisz_profil(self, *_):
+        d = self.zapisane_profile.get(self.profil.currentText())
+        self.info_profil.setText(pu.opis(d) if d else "Brak zapisanych profili.")
+
+    def wybrany_profil(self, tytul):
+        nazwa = self.profil.currentText()
+        if not nazwa:
+            QMessageBox.warning(self, tytul, "Nie wybrano profilu.")
+        return nazwa
+
+    def zapisz_w_profilu(self, tytul, nazwa):
+        try:
+            pu.zapisz(nazwa, self.slownik())
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, tytul, f"Nie udało się zapisać profilu: {e}")
+            return
+        self.odswiez_profile(nazwa.strip())
+
+    def wczytaj_profil(self):
+        nazwa = self.wybrany_profil("Wczytaj profil")
+        if not nazwa:
+            return
+        try:
+            self.wypelnij(pu.profil(nazwa))
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            QMessageBox.warning(self, "Wczytaj profil", f"Nie udało się wczytać profilu „{nazwa}”: {e}")
+
+    def zapisz_profil_jako(self):
+        nazwa, ok = QInputDialog.getText(self, "Zapisz jako nowy profil",
+                                         "Nazwa profilu (zapisane zostaną bieżące ustawienia bez folderu i obszaru):")
+        if not ok or not nazwa.strip():
+            return
+        if nazwa.strip() in self.profile() and QMessageBox.question(
+                self, "Zapisz jako nowy profil",
+                f"Profil „{nazwa.strip()}” już istnieje. Nadpisać?") != QMessageBox.StandardButton.Yes:
+            return
+        self.zapisz_w_profilu("Zapisz jako nowy profil", nazwa)
+
+    def nadpisz_profil(self):
+        nazwa = self.wybrany_profil("Nadpisz profil")
+        if nazwa and QMessageBox.question(
+                self, "Nadpisz profil",
+                f"Zapisać bieżące ustawienia w profilu „{nazwa}”? Poprzednie ustawienia profilu "
+                "przepadną.") == QMessageBox.StandardButton.Yes:
+            self.zapisz_w_profilu("Nadpisz profil", nazwa)
+
+    def zmien_nazwe_profilu(self):
+        stara = self.wybrany_profil("Zmień nazwę profilu")
+        if not stara:
+            return
+        nowa, ok = QInputDialog.getText(self, "Zmień nazwę profilu", "Nowa nazwa:", text=stara)
+        if not ok or nowa.strip() == stara:
+            return
+        try:
+            pu.zmien_nazwe(stara, nowa)
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "Zmień nazwę profilu", f"Nie udało się zmienić nazwy: {e}")
+            return
+        self.odswiez_profile(nowa.strip())
+
+    def usun_profil(self):
+        nazwa = self.wybrany_profil("Usuń profil")
+        if not nazwa or QMessageBox.question(
+                self, "Usuń profil", f"Usunąć profil „{nazwa}”?") != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            pu.usun(nazwa)
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "Usuń profil", f"Nie udało się usunąć profilu: {e}")
+        self.odswiez_profile()
 
     # --- magazyn danych -------------------------------------------------------------------------
 
