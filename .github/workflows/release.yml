@@ -147,7 +147,7 @@ jobs:
           function Test-Instalacja($tryb, $app) {
             $p = Start-Process instalatory/generator-map-pl-instalator-windows.exe -Wait -PassThru `
               -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', $tryb, "/LOG=$PWD\inst.log"
-            if ($p.ExitCode) { Get-Content inst.log; throw "Instalacja $tryb: kod $($p.ExitCode)" }
+            if ($p.ExitCode) { Get-Content inst.log; throw "Instalacja ${tryb}: kod $($p.ExitCode)" }
             Get-Content "$app\instalacja.json"
             & "$app\mapa.bat" --lista-warstw
             if ($LASTEXITCODE) { throw "Zainstalowany program nie działa ($tryb)" }
