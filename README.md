@@ -34,7 +34,7 @@ Przy każdej warstwie i każdym podkładzie program pokazuje zasięg danych: **[
 
 ## Wymagania
 
-1. **Zainstalowany QGIS w wersji 3.x** (zalecany 3.44 LTR). Program korzysta z QGIS-a do rysowania map, ale okno QGIS nie musi być otwarte. QGIS 4 nie jest jeszcze obsługiwany.
+1. **Zainstalowany QGIS w wersji 3.x** (zalecany 3.44 LTR). Program korzysta z QGIS-a do rysowania map, ale okno QGIS nie musi być otwarte. QGIS 4 nie jest jeszcze obsługiwany. Instalator programu sprawdza, czy QGIS jest, i za zgodą użytkownika może go pobrać i zainstalować (patrz *Instalacja*). Ręcznie:
    - **Windows:** pobierz instalator *Long Term Release* ze strony [qgis.org/download](https://qgis.org/download/) i zainstaluj z domyślnymi ustawieniami. Program sam znajdzie QGIS-a w `C:\Program Files\QGIS 3.…` albo w `C:\OSGeo4W`.
    - **Linux (Flatpak):** otwórz Terminal i wpisz:
 
@@ -49,26 +49,62 @@ Przy każdej warstwie i każdym podkładzie program pokazuje zasięg danych: **[
 
 Nie trzeba nic programować.
 
-## Pobranie programu
+## Instalacja
 
-Gotowe paczki są na stronie [Releases](https://github.com/Iicytower/generator-map-pl/releases/latest):
+Wszystko jest na stronie [Releases](https://github.com/Iicytower/generator-map-pl/releases/latest). Każdy instalator jest w dwóch wariantach: z całym programem w środku albo mały (`-online`), który pobiera najnowszą wersję programu w trakcie instalacji.
 
-- **Windows:** [generator-map-pl-windows.zip](https://github.com/Iicytower/generator-map-pl/releases/latest/download/generator-map-pl-windows.zip)
-- **Linux:** [generator-map-pl-linux.tar.gz](https://github.com/Iicytower/generator-map-pl/releases/latest/download/generator-map-pl-linux.tar.gz)
+| | Z całym programem | Pobierający program |
+|---|---|---|
+| **Windows** | [generator-map-pl-instalator-windows.exe](https://github.com/Iicytower/generator-map-pl/releases/latest/download/generator-map-pl-instalator-windows.exe) | [generator-map-pl-instalator-windows-online.exe](https://github.com/Iicytower/generator-map-pl/releases/latest/download/generator-map-pl-instalator-windows-online.exe) |
+| **Linux** | [generator-map-pl-instalator-linux.run](https://github.com/Iicytower/generator-map-pl/releases/latest/download/generator-map-pl-instalator-linux.run) | [generator-map-pl-instalator-linux-online.run](https://github.com/Iicytower/generator-map-pl/releases/latest/download/generator-map-pl-instalator-linux-online.run) |
 
-Rozpakuj paczkę do dowolnego folderu, na przykład do `Dokumenty`. Powstanie folder `generator-map-pl`. Program nie wymaga instalacji: cały mieści się w tym folderze, więc można go też skopiować na pendrive'a albo na inny komputer z QGIS-em. Wersja paczki jest zapisana w pliku `WERSJA.txt`.
+Instalator pyta:
 
-Nowa paczka powstaje automatycznie po każdej zmianie w gałęzi `main`. Przed publikacją GitHub Actions sprawdza, czy program uruchamia się z QGIS 3.44 na Linuksie i na Windowsie.
+- **dla kogo zainstalować program:** tylko dla siebie (bez uprawnień administratora; Windows: `%LOCALAPPDATA%\Programs\generator-map-pl`, Linux: `~/.local/share/generator-map-pl`) albo dla wszystkich użytkowników (wymaga uprawnień administratora; Windows: `C:\Program Files\generator-map-pl`, Linux: `/opt/generator-map-pl`),
+- **o QGIS**, jeśli nie znalazł QGIS 3.x: czy pobrać i zainstalować go teraz. Na Windowsie instaluje QGIS 3.44 LTR ze strony qgis.org (ok. 1,5 GB, z uprawnieniami administratora). Na Linuksie do wyboru jest Flatpak z Flathub (zalecany) albo pakiety dystrybucji (apt, dnf, zypper, pacman),
+- **czy utworzyć skrót na pulpicie.** Skrót w menu Start (Windows) albo w menu aplikacji (Linux) powstaje zawsze, osobno dla wersji z oknem i w terminalu.
+
+**Windows:** instalator nie jest podpisany cyfrowo, więc Windows może pokazać okno „System Windows ochronił ten komputer”. Kliknij **Więcej informacji**, a potem **Uruchom mimo to**.
+
+**Linux:** uruchom instalator w Terminalu (pytania pokażą się w terminalu):
+
+```
+sh ~/Pobrane/generator-map-pl-instalator-linux.run
+```
+
+Można go też kliknąć dwukrotnie w menedżerze plików (pytania pokażą się wtedy w oknach), ale plik pobrany przeglądarką nie ma prawa wykonania – najpierw zaznacz we właściwościach pliku „Zezwól na uruchamianie jako program” albo wpisz `chmod +x generator-map-pl-instalator-linux.run`.
+
+Na Linuksie program dostaje też polecenia `generator-map-pl-gui` (wersja z oknem), `generator-map-pl` (w terminalu) i `generator-map-pl-odinstaluj`. Działają bez podawania ścieżki, jeśli folder `~/.local/bin` (instalacja dla siebie) albo `/usr/local/bin` jest w zmiennej `PATH`. Instalator można też uruchomić bez pytań: `--cicho --tryb user` albo `--cicho --tryb system` (bez instalowania QGIS i bez skrótu na pulpicie).
+
+**Odinstalowanie:** Windows – *Ustawienia → Aplikacje* albo skrót *Odinstaluj* w menu Start; Linux – `generator-map-pl-odinstaluj`. Program i magazyn pobranych danych są usuwane zawsze, a o ustawienia i profile deinstalator pyta. Wygenerowane mapy zostają.
+
+### Wersja bez instalacji
+
+Te same pliki są w paczkach do rozpakowania: [generator-map-pl-windows.zip](https://github.com/Iicytower/generator-map-pl/releases/latest/download/generator-map-pl-windows.zip) i [generator-map-pl-linux.tar.gz](https://github.com/Iicytower/generator-map-pl/releases/latest/download/generator-map-pl-linux.tar.gz). Rozpakuj paczkę do dowolnego folderu, na przykład do folderu domowego (nie do `Dokumenty`, bo tam jest domyślny folder na mapy o tej samej nazwie). Powstanie folder `generator-map-pl`, który można też skopiować na pendrive'a albo na inny komputer z QGIS-em. QGIS trzeba wtedy zainstalować samodzielnie (patrz *Wymagania*). Ta wersja informuje o nowych wersjach programu, ale nie aktualizuje się sama.
 
 Na Linuksie z QGIS-em z Flatpaka nie rozpakowuj programu do `/tmp`, bo QGIS z Flatpaka nie widzi tego folderu. Mapy też zapisuj poza `/tmp`.
 
+### Aktualizacje
+
+Program przy uruchomieniu sprawdza (najwyżej raz dziennie), czy na GitHub Releases jest nowsza wersja:
+
+- **w oknie** pojawia się pasek z numerem nowej wersji oraz przyciskami **Co nowego…** i **Aktualizuj…**. Program pobiera wtedy instalator, zamyka się na czas instalacji i uruchamia ponownie. W sekcji **Program** jest przycisk **Sprawdź aktualizacje** i opcja wyłączenia sprawdzania przy uruchomieniu,
+- **w terminalu z pytaniami** program pyta, czy zaktualizować,
+- **w wersji bez pytań** program tylko wypisuje informację o nowej wersji i niczego nie zmienia.
+
+`--aktualizuj` sprawdza od razu i instaluje nową wersję, a `--sprawdzaj-aktualizacje nie` (albo `tak`) wyłącza (włącza) sprawdzanie przy uruchomieniu. Program zainstalowany dla wszystkich użytkowników poprosi przy aktualizacji o uprawnienia administratora. Wersja bez instalacji podaje tylko adres strony z nową wersją.
+
+Wersja programu jest w pliku `WERSJA.txt` oraz w sekcji **Program** w oknie. Nowe wydanie powstaje, gdy w repozytorium pojawi się tag wersji (`vX.Y.Z`). Przed publikacją GitHub Actions sprawdza, czy program uruchamia się z QGIS 3.44 na Linuksie i na Windowsie oraz czy instalatory instalują, aktualizują i odinstalowują program.
+
 ## Wersja z oknem
+
+Program zainstalowany instalatorem uruchamia się z menu Start (Windows) albo menu aplikacji (Linux). W wersji bez instalacji:
 
 - **Windows:** kliknij dwukrotnie `mapa-gui.bat`.
 - **Linux:** uruchom `mapa-gui.sh`. Możesz kliknąć go dwukrotnie w menedżerze plików i wybrać „Uruchom”, jeśli menedżer na to pozwala, albo wpisać w Terminalu:
 
   ```
-  cd ~/Dokumenty/generator-map-pl
+  cd ~/generator-map-pl
   ./mapa-gui.sh
   ```
 
@@ -296,7 +332,9 @@ Ograniczenia:
 
 ## Gdzie są gotowe mapy
 
-Wszystko trafia do podfolderu `<nazwa-obszaru>/` w folderze wybranym przed generowaniem. Domyślnie przy pierwszym uruchomieniu jest to folder `obszary/` wewnątrz folderu programu. Program zapamiętuje ostatnio wybrany folder w pliku `ustawienia.json` w folderze programu.
+Wszystko trafia do podfolderu `<nazwa-obszaru>/` w folderze wybranym przed generowaniem. Domyślnie przy pierwszym uruchomieniu jest to folder `generator-map-pl` w Dokumentach użytkownika. Program zapamiętuje ostatnio wybrany folder w pliku `ustawienia.json` (patrz *Ustawienia programu*).
+
+Starsze wersje programu trzymały ustawienia i mapy w folderze programu. Nowa wersja uruchomiona w tym samym folderze przenosi ustawienia, a stary folder `obszary/` zostaje na miejscu i jest dalej folderem wyników, dopóki nie wybierzesz innego.
 
 | Folder lub plik | Zawartość |
 |---|---|
@@ -306,6 +344,14 @@ Wszystko trafia do podfolderu `<nazwa-obszaru>/` w folderze wybranym przed gener
 | `zadanie.json` | Ustawienia ostatniego generowania; można je wczytać przyciskiem **Wczytaj zadanie…** w oknie albo `--zadanie` |
 
 Wcześniejsze wydruki zostają, a nadpisywane są tylko pliki o tej samej nazwie. Obszary wygenerowane starszą wersją programu mają jeszcze foldery `dane/` i `podglad/`. Ich projekt `.qgz` korzysta z `dane/` do czasu ponownego wygenerowania obszaru – potem oba foldery można usunąć.
+
+## Ustawienia programu
+
+Pliki programu i pliki użytkownika leżą osobno, więc instalacja i aktualizacja nie zmieniają ustawień. W folderze danych użytkownika – na Linuksie `~/.cache/generator-map-pl`, na Windowsie `%LOCALAPPDATA%\generator-map-pl` – są:
+
+- `ustawienia.json` – ostatni folder wyników, folder magazynu i ustawienia aktualizacji,
+- `profile.json` – profile (patrz *Profile*),
+- domyślnie także magazyn pobranych danych (patrz niżej).
 
 ## Magazyn pobranych danych
 

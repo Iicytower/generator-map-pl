@@ -4,10 +4,17 @@ chcp 65001 >nul
 setlocal
 call "%~dp0generator\qgis-env.bat"
 if errorlevel 1 goto blad
-python -u "%~dp0generator\mapa.py" %*
-set KOD=%errorlevel%
-if "%~1"=="" pause
-exit /b %KOD%
+rem Dalszy ciąg w jednym bloku: cmd wczytuje go w całości przed uruchomieniem Pythona, a aktualizacja
+rem z programu może podmienić ten plik, zanim program się zakończy.
+(
+  python -u "%~dp0generator\mapa.py" %*
+  if errorlevel 1 (
+    if "%~1"=="" pause
+    exit /b 1
+  )
+  if "%~1"=="" pause
+  exit /b 0
+)
 
 :blad
 pause

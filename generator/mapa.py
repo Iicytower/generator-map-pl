@@ -13,6 +13,7 @@ try:
 except ImportError:
     pass
 
+import aktualizacje as akt
 import geo
 import magazyn
 import podklady as pk
@@ -346,6 +347,62 @@ def potwierdz(z, plan, tak):
 
 # --- tryb bez pytań ------------------------------------------------------------------------------
 
+# --- aktualizacje --------------------------------------------------------------------------------
+
+def aktualizuj(w):
+    """Pobiera i uruchamia instalator nowej wersji; po tym program trzeba zakończyć."""
+    print(f"Pobieranie instalatora {w.wersja}…")
+    try:
+        path = akt.pobierz(w, lambda done, total: print(
+            f"\r  {done / 1e6:.1f}" + (f" z {total / 1e6:.1f}" if total else "") + " MB", end="", flush=True))
+    except OSError as e:
+        print()
+        sys.exit(f"Nie udało się pobrać instalatora: {e}")
+    print()
+    akt.zainstaluj(path, okno=False)
+    print("Instaluję nową wersję. Po zakończeniu instalacji uruchom program ponownie.")
+
+
+def zapytaj_o_aktualizacje():
+    if not akt.wlaczone():
+        return
+    w = akt.sprawdz()
+    if not w:
+        return
+    print(f"Dostępna nowa wersja programu: {w.wersja} (masz {akt.opis_wersji()}).")
+    if not akt.mozna_zainstalowac(w):
+        print(f"  Pobierz ją ze strony {akt.STRONA}")
+        return
+    if ask_yn("Zaktualizować teraz?", True):
+        aktualizuj(w)
+        sys.exit(0)
+
+
+def informuj_o_aktualizacji():
+    """Wersja bez pytań: tylko informacja, żeby nie zmieniać niczego w trakcie automatycznej pracy."""
+    w = akt.sprawdz() if akt.wlaczone() else None
+    if w:
+        jak = "uruchom program z --aktualizuj" if akt.mozna_zainstalowac(w) else f"pobierz ją ze strony {akt.STRONA}"
+        print(f"Dostępna nowa wersja programu: {w.wersja} (masz {akt.opis_wersji()}) – {jak}.", file=sys.stderr)
+
+
+def aktualizuj_teraz():
+    print(f"Wersja programu: {akt.opis_wersji()}")
+    try:
+        w = akt.sprawdz(wymus=True, timeout=15)
+    except (OSError, ValueError, KeyError) as e:
+        sys.exit(f"Nie udało się sprawdzić aktualizacji: {e}")
+    if not w:
+        print("To jest najnowsza wersja." if akt.numer(akt.wersja()) else
+              "Ta kopia programu nie ma numeru wersji – aktualizacje działają w paczkach z GitHub Releases.")
+        return
+    print(f"Dostępna nowa wersja: {w.wersja}")
+    if akt.mozna_zainstalowac(w):
+        aktualizuj(w)
+    else:
+        print(f"Program nie jest zainstalowany instalatorem – pobierz nową wersję ze strony {akt.STRONA}")
+
+
 def argumenty():
     p = argparse.ArgumentParser(
         description="Generator map turystycznych. Bez argumentów pyta krok po kroku.",
@@ -401,6 +458,10 @@ def argumenty():
     p.add_argument("--tak", action="store_true",
                    help="odpowiedz „tak” na pytania o nadpisanie istniejącego projektu QGIS i o miejsce na dysku")
     p.add_argument("--lista-warstw", action="store_true", help="wypisz dostępne warstwy i zakończ")
+    p.add_argument("--aktualizuj", action="store_true",
+                   help="sprawdź, czy jest nowa wersja programu, i zainstaluj ją (w wersji z instalatora)")
+    p.add_argument("--sprawdzaj-aktualizacje", choices=("tak", "nie"),
+                   help="czy przy uruchomieniu sprawdzać (raz dziennie), czy jest nowa wersja (zapamiętywane)")
     return p.parse_args()
 
 
@@ -516,6 +577,21 @@ def wyczysc_dane(args):
 
 def main():
     args = argumenty()
+    zd.przenies_stare_ustawienia()
+    akt.posprzataj()
+    if args.sprawdzaj_aktualizacje:
+        akt.wlacz(args.sprawdzaj_aktualizacje == "tak")
+        print(f"Sprawdzanie aktualizacji przy uruchomieniu: {'włączone' if akt.wlaczone() else 'wyłączone'}.")
+        return
+    if args.aktualizuj:
+        aktualizuj_teraz()
+        return
+    pytania = not args.lista_warstw and not any(
+        v not in (None, False) for k, v in vars(args).items() if k not in ("lista_warstw", "magazyn", "tak"))
+    if pytania:
+        zapytaj_o_aktualizacje()
+    else:
+        informuj_o_aktualizacji()
     if args.lista_warstw:
         for o in OPCJE:
             print(f"  {o.key:22s} {'[x]' if o.default else '[ ]'} {'  – ' if o.parent else ''}{o.opis}")
@@ -537,10 +613,10 @@ def main():
     if args.zapisz_profil is not None:
         zapisz_profil(args)
         return
-    if any(v not in (None, False) for k, v in vars(args).items() if k not in ("lista_warstw", "magazyn", "tak")):
-        bez_pytan(args)
-    else:
+    if pytania:
         interaktywnie(args.tak)
+    else:
+        bez_pytan(args)
 
 
 if __name__ == "__main__":

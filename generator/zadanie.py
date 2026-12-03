@@ -5,6 +5,7 @@ import math
 import os
 import shutil
 import sys
+import threading
 from dataclasses import dataclass, field
 
 import geo
@@ -13,8 +14,6 @@ import podklady as pk
 from warstwy import OPCJE, GDOS_LAYERS, OSM_KEYS, filtry, normalizuj
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DOMYSLNY_FOLDER = os.path.join(ROOT, "obszary")
-USTAWIENIA = os.path.join(ROOT, "ustawienia.json")
 
 BDL_KEYS = {"zanocuj", "szlaki", "sciezki_dydaktyczne", "baza_lp"}
 DRZEWOSTANY_KEYS = {"drzewostany"}
@@ -51,6 +50,63 @@ MB_NA_KWADRAT_INNE = 0.05
 
 # --- ustawienia, folder wyników i magazyn danych ------------------------------------------------
 
+def domyslny_magazyn():
+    """Folder danych użytkownika: ustawienia, profile i (domyślnie) magazyn. Pliki programu leżą osobno, więc
+    instalacja i aktualizacja ich nie ruszają."""
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    else:
+        # nie XDG_CACHE_HOME: we Flatpaku QGIS wskazuje on katalog wewnątrz piaskownicy (~/.var/app/…)
+        base = os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "generator-map-pl")
+
+
+def _dokumenty():
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        import uuid
+        # FOLDERID_Documents – uwzględnia przeniesienie Dokumentów, np. do OneDrive
+        guid = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID("FDD39AD0-238F-46AF-ADB4-6C85480369C7").bytes_le)
+        path = wintypes.LPWSTR()
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(path)) == 0:
+            try:
+                return path.value
+            finally:
+                ctypes.windll.ole32.CoTaskMemFree(path)
+        return os.path.join(os.path.expanduser("~"), "Documents")
+    home = os.path.expanduser("~")
+    try:
+        with open(os.path.join(home, ".config", "user-dirs.dirs"), encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("XDG_DOCUMENTS_DIR="):
+                    return line.split("=", 1)[1].strip().strip('"').replace("$HOME", home)
+    except OSError:
+        pass
+    return os.path.join(home, "Documents")
+
+
+USTAWIENIA = os.path.join(domyslny_magazyn(), "ustawienia.json")
+DOMYSLNY_FOLDER = os.path.join(_dokumenty(), "generator-map-pl")
+
+
+def przenies_stare_ustawienia():
+    """Wersje sprzed instalatora trzymały ustawienia i obszary w folderze programu. Ustawienia przenosimy,
+    a stary folder obszarów zostaje na miejscu i staje się folderem wyników, jeśli nie wybrano innego."""
+    stare = os.path.join(ROOT, "ustawienia.json")
+    if os.path.exists(USTAWIENIA) or not os.path.exists(stare):
+        return
+    try:
+        with open(stare, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return
+    obszary = os.path.join(ROOT, "obszary")
+    if not d.get("folder_wynikow") and os.path.isdir(obszary) and os.listdir(obszary):
+        d["folder_wynikow"] = obszary
+    _zapisz(d)
+
+
 def _ustawienia():
     try:
         with open(USTAWIENIA, encoding="utf-8") as f:
@@ -59,14 +115,26 @@ def _ustawienia():
         return {}
 
 
-def _zapisz_ustawienie(key, value):
+def _zapisz(d):
+    # przez plik tymczasowy: okno zapisuje ustawienia też z wątku sprawdzania aktualizacji, a instalatory je czytają
+    tmp = f"{USTAWIENIA}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        os.makedirs(os.path.dirname(USTAWIENIA), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, USTAWIENIA)
+    except OSError:
+        pass  # bez zapisu po prostu nie pamiętamy wyboru
+
+
+def zapisz_ustawienie(key, value):
     d = _ustawienia()
     d[key] = value
-    try:
-        with open(USTAWIENIA, "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False, indent=1)
-    except OSError:
-        pass  # folder programu może być tylko do odczytu – wtedy po prostu nie pamiętamy wyboru
+    _zapisz(d)
+
+
+def ustawienie(key, default=None):
+    return _ustawienia().get(key, default)
 
 
 def ostatni_folder():
@@ -74,16 +142,7 @@ def ostatni_folder():
 
 
 def zapamietaj_folder(folder):
-    _zapisz_ustawienie("folder_wynikow", folder)
-
-
-def domyslny_magazyn():
-    if sys.platform == "win32":
-        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    else:
-        # nie XDG_CACHE_HOME: we Flatpaku QGIS wskazuje on katalog wewnątrz piaskownicy (~/.var/app/…)
-        base = os.path.join(os.path.expanduser("~"), ".cache")
-    return os.path.join(base, "generator-map-pl")
+    zapisz_ustawienie("folder_wynikow", folder)
 
 
 def folder_magazynu():
@@ -96,7 +155,7 @@ def ustaw_magazyn(text):
     path = os.path.abspath(os.path.expanduser(text.strip()))
     if os.path.exists(path) and not os.path.isdir(path):
         raise ValueError(f"{path} nie jest folderem")
-    _zapisz_ustawienie("magazyn", path)
+    zapisz_ustawienie("magazyn", path)
     return path
 
 

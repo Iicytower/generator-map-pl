@@ -1,17 +1,61 @@
 name: Build i release
 
-# Każdy push na main: test uruchamiania z QGIS 3.44 na Linuksie i Windowsie,
-# potem paczki do pobrania (Windows .zip, Linux .tar.gz) w nowym release'ie.
+# Push na main: test uruchamiania z QGIS 3.44 na Linuksie i Windowsie, paczki i instalatory (artefakty przebiegu)
+# oraz test instalacji, aktualizacji i odinstalowania.
+# Tag vX.Y.Z (np. git tag v1.0.0 && git push origin v1.0.0): to samo i nowy release z paczkami i instalatorami.
 on:
   push:
     branches: [main]
+    tags: ['v*']
+  # ręczne uruchomienie na dowolnej gałęzi (Actions → Build i release → Run workflow), np. do testu instalatorów
+  workflow_dispatch:
 
 concurrency:
-  group: release
+  group: build-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  paczki:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Paczki i instalatory Linux
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            VERSION=$GITHUB_REF_NAME
+            # program porównuje wersje jako vX.Y.Z – inny tag nie byłby rozpoznany jako nowsza wersja
+            echo "$VERSION" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || { echo "Tag musi mieć postać vX.Y.Z"; exit 1; }
+          else
+            VERSION="dev-${GITHUB_SHA::7}"
+          fi
+          # git archive: zawartość z commita, z prawami wykonania i końcami linii CRLF w plikach .bat
+          mkdir -p build/src dist
+          git archive HEAD | tar -x -C build/src
+          for os in linux windows; do
+            d="build/$os/generator-map-pl"
+            mkdir -p "$d"
+            cp -r build/src/README.md build/src/generator "$d/"
+            printf '%s\n%s\n' "$VERSION" "$GITHUB_SHA" > "$d/WERSJA.txt"
+          done
+          cp build/src/mapa.sh build/src/mapa-gui.sh build/linux/generator-map-pl/
+          rm -f build/linux/generator-map-pl/generator/*.bat
+          cp build/src/mapa.bat build/src/mapa-gui.bat build/windows/generator-map-pl/
+          rm -f build/windows/generator-map-pl/generator/*.sh
+          tar -czf dist/generator-map-pl-linux.tar.gz -C build/linux generator-map-pl
+          (cd build/windows && zip -qr ../../dist/generator-map-pl-windows.zip generator-map-pl)
+          # instalator offline: skrypt z paczką dołączoną po wierszu __PACZKA__; online: sam skrypt
+          s=build/src/instalator/linux/instalator.sh
+          { cat "$s"; echo __PACZKA__; cat dist/generator-map-pl-linux.tar.gz; } > dist/generator-map-pl-instalator-linux.run
+          sed 's/^WARIANT=offline$/WARIANT=online/' "$s" > dist/generator-map-pl-instalator-linux-online.run
+          grep -qx 'WARIANT=online' dist/generator-map-pl-instalator-linux-online.run
+          chmod +x dist/*.run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paczki
+          path: dist/
+
   test-linux:
+    needs: paczki
     runs-on: ubuntu-latest
     container: qgis/qgis:3.44
     steps:
@@ -20,8 +64,31 @@ jobs:
         run: ./mapa.sh --lista-warstw
       - name: Start QGIS i dostawcy danych
         run: generator/qgis-python.sh --offscreen -c "import sys; sys.path.insert(0, 'generator'); import zadanie; zadanie.uruchom_qgis()"
+      - uses: actions/download-artifact@v4
+        with:
+          name: paczki
+          path: dist
+      - name: Instalacja, aktualizacja i odinstalowanie
+        run: |
+          set -ex
+          sh dist/generator-map-pl-instalator-linux.run --cicho --tryb user
+          ~/.local/bin/generator-map-pl --lista-warstw
+          grep -q '"tryb": "user"' ~/.local/share/generator-map-pl/instalacja.json
+          sh dist/generator-map-pl-instalator-linux.run --aktualizacja --tryb user
+          ~/.local/bin/generator-map-pl --lista-warstw
+          ~/.local/bin/generator-map-pl-odinstaluj --cicho
+          test ! -e ~/.local/share/generator-map-pl
+          sh dist/generator-map-pl-instalator-linux.run --cicho --tryb system
+          /usr/local/bin/generator-map-pl --lista-warstw
+          /usr/local/bin/generator-map-pl-odinstaluj --cicho
+          test ! -e /opt/generator-map-pl
+          # wariant online pobiera paczkę z ostatniego wydania
+          sh dist/generator-map-pl-instalator-linux-online.run --cicho --tryb user
+          test -f ~/.local/share/generator-map-pl/mapa.sh
+          ~/.local/bin/generator-map-pl-odinstaluj --cicho
 
   test-windows:
+    needs: paczki
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -45,33 +112,68 @@ jobs:
           python -c "import osgeo.gdal, qgis.core, qgis.PyQt.QtWidgets" || exit /b 1
           where pythonw || exit /b 1
           python -c "import sys; sys.path.insert(0, 'generator'); import zadanie; zadanie.uruchom_qgis()" || exit /b 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: paczki
+          path: dist
+      - name: Instalatory
+        run: |
+          # najnowszy instalator QGIS 3.44 LTR, który instalator programu pobierze, jeśli QGIS-a nie ma
+          $msi = (Invoke-WebRequest https://download.osgeo.org/qgis/windows/ -UseBasicParsing).Links.href |
+            Where-Object { $_ -match '^QGIS-OSGeo4W-3\.44\.\d+-\d+\.msi$' } |
+            Sort-Object { [version](($_ -replace '^QGIS-OSGeo4W-|\.msi$', '') -replace '-', '.') } |
+            Select-Object -Last 1
+          if (-not $msi) { throw "Nie znaleziono instalatora QGIS 3.44 na download.osgeo.org" }
+          $qgis = $msi -replace '^QGIS-OSGeo4W-|-\d+\.msi$', ''
+          Expand-Archive dist/generator-map-pl-windows.zip -DestinationPath build
+          $wersja = (Get-Content build/generator-map-pl/WERSJA.txt -TotalCount 1) -replace '^v', ''
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          # jak przy QGIS: choco przy przeciążonym serwerze kończy się bez błędu, nic nie instalując
+          for ($i = 1; ($i -le 3) -and -not (Test-Path $iscc); $i++) {
+            if ($i -gt 1) { Start-Sleep -Seconds 60 }
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) { throw "Nie udało się zainstalować Inno Setup" }
+          $def = "/DWERSJA=$wersja", "/DQGIS_MSI_URL=https://download.osgeo.org/qgis/windows/$msi",
+                 "/DQGIS_WERSJA=$qgis", "/DZRODLO=$PWD\build\generator-map-pl"
+          & $iscc @def instalator/windows/generator-map-pl.iss
+          if ($LASTEXITCODE) { exit 1 }
+          & $iscc @def /DONLINE instalator/windows/generator-map-pl.iss
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory instalatory | Out-Null
+          Move-Item instalator/windows/wyniki/*.exe instalatory/
+      - name: Instalacja i odinstalowanie
+        run: |
+          function Test-Instalacja($tryb, $app) {
+            $p = Start-Process instalatory/generator-map-pl-instalator-windows.exe -Wait -PassThru `
+              -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', $tryb, "/LOG=$PWD\inst.log"
+            if ($p.ExitCode) { Get-Content inst.log; throw "Instalacja $tryb: kod $($p.ExitCode)" }
+            Get-Content "$app\instalacja.json"
+            & "$app\mapa.bat" --lista-warstw
+            if ($LASTEXITCODE) { throw "Zainstalowany program nie działa ($tryb)" }
+            Start-Process "$app\unins000.exe" -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+            # deinstalator uruchamia swoją kopię z folderu tymczasowego i kończy się od razu
+            for ($i = 0; ($i -lt 60) -and (Test-Path $app); $i++) { Start-Sleep 1 }
+            if (Test-Path $app) { Get-ChildItem -Recurse $app; throw "Po odinstalowaniu ($tryb) został folder $app" }
+          }
+          Test-Instalacja '/CURRENTUSER' "$env:LOCALAPPDATA\Programs\generator-map-pl"
+          Test-Instalacja '/ALLUSERS' "$env:ProgramFiles\generator-map-pl"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalatory-windows
+          path: instalatory/
 
   release:
+    if: github.ref_type == 'tag'
     needs: [test-linux, test-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
-      - name: Paczki
-        run: |
-          VERSION="v$(date -u +%Y.%m.%d)-${GITHUB_RUN_NUMBER}"
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          # git archive: zawartość z commita, z prawami wykonania i końcami linii CRLF w plikach .bat
-          mkdir -p build/src
-          git archive HEAD | tar -x -C build/src
-          for os in linux windows; do
-            d="build/$os/generator-map-pl"
-            mkdir -p "$d"
-            cp -r build/src/README.md build/src/generator "$d/"
-            printf '%s\n%s\n' "$VERSION" "$GITHUB_SHA" > "$d/WERSJA.txt"
-          done
-          cp build/src/mapa.sh build/src/mapa-gui.sh build/linux/generator-map-pl/
-          rm -f build/linux/generator-map-pl/generator/*.bat
-          cp build/src/mapa.bat build/src/mapa-gui.bat build/windows/generator-map-pl/
-          rm -f build/windows/generator-map-pl/generator/*.sh
-          tar -czf generator-map-pl-linux.tar.gz -C build/linux generator-map-pl
-          (cd build/windows && zip -qr ../../generator-map-pl-windows.zip generator-map-pl)
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,10 +181,11 @@ jobs:
           cat > notes.md <<'EOF'
           Do pobrania:
 
-          - **Windows:** `generator-map-pl-windows.zip` – rozpakuj i uruchom `mapa-gui.bat` (okno) albo `mapa.bat` (terminal).
-          - **Linux:** `generator-map-pl-linux.tar.gz` – rozpakuj i uruchom `mapa-gui.sh` (okno) albo `mapa.sh` (terminal).
+          - **Windows:** `generator-map-pl-instalator-windows.exe` – instalator z całym programem, albo `generator-map-pl-instalator-windows-online.exe` – mały instalator, który pobiera najnowszą wersję programu.
+          - **Linux:** `generator-map-pl-instalator-linux.run` – instalator z całym programem, albo `generator-map-pl-instalator-linux-online.run` – mały instalator, który pobiera najnowszą wersję programu.
+          - **Bez instalacji:** `generator-map-pl-windows.zip` / `generator-map-pl-linux.tar.gz` – rozpakuj i uruchom `mapa-gui.bat` / `mapa-gui.sh`. Ta wersja tylko informuje o nowych wersjach, nie aktualizuje się sama.
 
-          Wymagany zainstalowany QGIS 3.x (zalecany 3.44 LTR). Szczegóły w pliku README.md w paczce.
+          Wymagany QGIS 3.x (zalecany 3.44 LTR) – instalator sprawdza, czy jest, i może go zainstalować. Szczegóły w pliku README.md.
           EOF
-          gh release create "$VERSION" generator-map-pl-windows.zip generator-map-pl-linux.tar.gz \
-            --target "$GITHUB_SHA" --title "$VERSION" --notes-file notes.md --generate-notes --latest
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --notes-file notes.md --generate-notes --latest

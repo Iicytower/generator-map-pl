@@ -8,14 +8,16 @@ import os
 import re
 import sys
 
-from qgis.PyQt.QtCore import Qt, QProcess, QProcessEnvironment, QUrl
+from qgis.PyQt.QtCore import Qt, QProcess, QProcessEnvironment, QThread, QUrl, pyqtSignal
 from qgis.PyQt.QtGui import QDesktopServices, QFontDatabase, QTextCursor
 from qgis.PyQt.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
+    QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton,
+    QScrollArea,
     QSplitter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+import aktualizacje as akt
 import geo
 import magazyn
 import podklady as pk
@@ -32,6 +34,30 @@ ROLE = Qt.ItemDataRole.UserRole
 
 def fmt_point(p):
     return f"{p[0]:.6f}, {p[1]:.6f}"
+
+
+class Watek(QThread):
+    """Funkcja w tle (sprawdzanie i pobieranie aktualizacji); wynik wraca sygnałem do wątku okna."""
+    gotowe = pyqtSignal(object)
+    blad = pyqtSignal(str)
+    postep = pyqtSignal(int, int)
+
+    def __init__(self, parent, fn):
+        super().__init__(parent)
+        self.fn = fn
+        self.przerwano = False
+
+    def _postep(self, done, total):
+        if self.przerwano:
+            raise OSError("przerwano")
+        self.postep.emit(done, total)
+
+    def run(self):
+        try:
+            self.gotowe.emit(self.fn(self._postep))
+        except (OSError, ValueError, KeyError) as e:
+            if not self.przerwano:
+                self.blad.emit(str(e))
 
 
 class Okno(QWidget):
@@ -277,6 +303,24 @@ class Okno(QWidget):
         hint.setWordWrap(True)
         f.addRow(hint)
 
+        # --- program i aktualizacje
+        self.auto_akt = QCheckBox("Sprawdzaj przy uruchomieniu (raz dziennie), czy jest nowa wersja")
+        self.auto_akt.setChecked(akt.wlaczone())
+        self.auto_akt.toggled.connect(akt.wlacz)
+        btn_akt = QPushButton("Sprawdź aktualizacje")
+        btn_akt.clicked.connect(lambda: self.sprawdz_aktualizacje(True))
+        row_akt = QHBoxLayout()
+        row_akt.addWidget(QLabel(f"Wersja: {akt.opis_wersji()}"))
+        row_akt.addStretch()
+        row_akt.addWidget(btn_akt)
+        box_program = QGroupBox("Program")
+        v = QVBoxLayout(box_program)
+        v.addLayout(row_akt)
+        v.addWidget(self.auto_akt)
+        hint = QLabel(f"Ustawienia i profile są w folderze {zd.domyslny_magazyn()}.")
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+
         self.podsumowanie = QLabel()
         self.podsumowanie.setWordWrap(True)
         self.podsumowanie.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -285,7 +329,8 @@ class Okno(QWidget):
 
         form = QWidget()
         v = QVBoxLayout(form)
-        for w in (box_profil, box_obszar, box_ark, box_zes, box_obr, box_warstwy, box_podklady, box_opcje, box_mag, box_pods):
+        for w in (box_profil, box_obszar, box_ark, box_zes, box_obr, box_warstwy, box_podklady, box_opcje, box_mag, box_pods,
+                  box_program):
             v.addWidget(w)
         v.addStretch()
         scroll = QScrollArea()
@@ -331,7 +376,23 @@ class Okno(QWidget):
         buttons.addWidget(self.btn_generuj)
         buttons.addWidget(self.btn_przerwij)
 
+        # --- pasek nowej wersji
+        self.wydanie = None
+        self.info_akt = QLabel()
+        btn_co_nowego = QPushButton("Co nowego…")
+        btn_co_nowego.clicked.connect(self.pokaz_zmiany)
+        self.btn_aktualizuj = QPushButton()
+        self.btn_aktualizuj.clicked.connect(self.aktualizuj)
+        self.pasek_akt = QWidget()
+        row = QHBoxLayout(self.pasek_akt)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.info_akt, 1)
+        row.addWidget(btn_co_nowego)
+        row.addWidget(self.btn_aktualizuj)
+        self.pasek_akt.setVisible(False)
+
         root = QVBoxLayout(self)
+        root.addWidget(self.pasek_akt)
         root.addWidget(splitter)
         root.addLayout(buttons)
         self.form = form
@@ -340,6 +401,9 @@ class Okno(QWidget):
         self.odswiez_magazyn()
         self.odswiez_profile()
         self.odswiez()
+        self.watek_akt = None
+        if akt.wlaczone():
+            self.sprawdz_aktualizacje(False)
 
     # --- formularz ------------------------------------------------------------------------------
 
@@ -769,6 +833,7 @@ class Okno(QWidget):
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONIOENCODING", "utf-8")
         env.insert("PYTHONUNBUFFERED", "1")
+        env.insert(akt.BEZ_SPRAWDZANIA, "1")
         if sys.platform.startswith("linux"):
             env.insert("QT_QPA_PLATFORM", "offscreen")
         self.proc.setProcessEnvironment(env)
@@ -821,6 +886,89 @@ class Okno(QWidget):
         if self.proc and self.proc.state() != QProcess.ProcessState.NotRunning:
             self.proc.kill()
 
+    # --- aktualizacje ---------------------------------------------------------------------------
+
+    def sprawdz_aktualizacje(self, recznie):
+        if self.watek_akt and self.watek_akt.isRunning():
+            return
+        if recznie and not akt.numer(akt.wersja()):
+            QMessageBox.information(self, "Aktualizacje", "Ta kopia programu nie ma numeru wersji – aktualizacje "
+                                    "działają w paczkach i instalatorach z GitHub Releases.")
+            return
+        self.watek_akt = Watek(self, lambda _postep: akt.sprawdz(wymus=recznie, timeout=15 if recznie else 5))
+        self.watek_akt.gotowe.connect(lambda w: self.wynik_sprawdzania(w, recznie))
+        if recznie:
+            self.watek_akt.blad.connect(lambda e: QMessageBox.warning(
+                self, "Aktualizacje", f"Nie udało się sprawdzić, czy jest nowa wersja:\n{e}"))
+        self.watek_akt.start()
+
+    def wynik_sprawdzania(self, w, recznie):
+        self.wydanie = w
+        if not w:
+            self.pasek_akt.setVisible(False)
+            if recznie:
+                QMessageBox.information(self, "Aktualizacje", f"Masz najnowszą wersję ({akt.opis_wersji()}).")
+            return
+        self.info_akt.setText(f"<b>Dostępna nowa wersja programu: {w.wersja}</b> (masz {akt.opis_wersji()}).")
+        self.btn_aktualizuj.setText("Aktualizuj…" if akt.mozna_zainstalowac(w) else "Pobierz ze strony…")
+        self.pasek_akt.setVisible(True)
+        if recznie:
+            self.aktualizuj()
+
+    def pokaz_zmiany(self):
+        box = QMessageBox(self)
+        box.setWindowTitle(f"Co nowego w {self.wydanie.wersja}")
+        box.setTextFormat(Qt.TextFormat.MarkdownText)
+        box.setText(self.wydanie.opis or "Brak opisu zmian.")
+        box.exec()
+
+    def aktualizuj(self):
+        w = self.wydanie
+        if not akt.mozna_zainstalowac(w):
+            QDesktopServices.openUrl(QUrl(akt.STRONA))
+            return
+        if self.proc and self.proc.state() != QProcess.ProcessState.NotRunning:
+            QMessageBox.information(self, "Aktualizacja", "Poczekaj na koniec generowania map albo je przerwij.")
+            return
+        Yes, No = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        if QMessageBox.question(
+                self, "Aktualizacja", f"Zainstalować wersję {w.wersja}? Program pobierze instalator, zamknie się na "
+                "czas instalacji i uruchomi ponownie. Niezapisane zmiany w formularzu przepadną – w razie potrzeby "
+                "najpierw zapisz zadanie albo profil.", Yes | No, Yes) != Yes:
+            return
+        dlg = QProgressDialog("Pobieranie instalatora…", "Anuluj", 0, 0, self)
+        dlg.canceled.connect(lambda: setattr(watek, "przerwano", True))
+        dlg.setWindowTitle("Aktualizacja")
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        dlg.setMinimumDuration(0)
+        watek = Watek(self, lambda postep: akt.pobierz(w, postep))
+
+        def postep(done, total):
+            dlg.setMaximum(total // 1024)
+            dlg.setValue(done // 1024)
+
+        def gotowe(path):
+            if watek.przerwano:
+                return
+            dlg.canceled.disconnect()
+            dlg.close()
+            watek.wait()
+            try:
+                akt.zainstaluj(path, okno=True)
+            except OSError as e:
+                QMessageBox.warning(self, "Aktualizacja", str(e))
+                return
+            QApplication.quit()
+
+        def blad(e):
+            dlg.close()
+            QMessageBox.warning(self, "Aktualizacja", f"Nie udało się pobrać instalatora:\n{e}")
+
+        watek.postep.connect(postep)
+        watek.gotowe.connect(gotowe)
+        watek.blad.connect(blad)
+        watek.start()
+
     def closeEvent(self, event):
         if self.proc and self.proc.state() != QProcess.ProcessState.NotRunning:
             answer = QMessageBox.question(self, "Generowanie trwa", "Przerwać generowanie map i zamknąć program?")
@@ -829,10 +977,16 @@ class Okno(QWidget):
                 return
             self.proc.kill()
             self.proc.waitForFinished(5000)
+        # wątki w tle (sprawdzanie, pobieranie aktualizacji) muszą się skończyć przed zniszczeniem okna
+        for t in self.findChildren(Watek):
+            t.przerwano = True
+            t.wait(20000)
         event.accept()
 
 
 def main():
+    zd.przenies_stare_ustawienia()
+    akt.posprzataj()
     app = QApplication(sys.argv)
     app.setApplicationName("Generator map turystycznych")
     w = Okno()
